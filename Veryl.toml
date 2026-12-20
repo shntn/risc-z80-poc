@@ -1,0 +1,25 @@
+[project]
+name = "risc_z80_poc"
+version = "0.1.0"
+authors = ["shntn"]
+description = "A RISC-style Z80 proof of concept with a 16-bit register file and ALU."
+license = "MIT"
+repository = "https://github.com/shntn/risc-z80-poc"
+categories = ["Processor"]
+
+[build]
+clock_type = "posedge"
+reset_type = "sync_high"
+filelist_type = "relative"
+sources = ["src"]
+target = { type = "directory", path = "target" }
+omit_project_prefix = true
+sourcemap_target = {type = "target"}
+exclude_std = true
+
+[doc]
+path = "document"
+
+[test]
+waveform_target = {type = "directory", path = "wave"}
+waveform_format = "fst"

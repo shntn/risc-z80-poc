@@ -1,0 +1,14 @@
+.build/
+target/
+document/
+wave/*.fst
+wave/*.vcd
+*.sv
+*.f
+tests/sim_build/
+tests/results.xml
+__pycache__/
+.DS_Store
+
+!wave/risc_z80_poc_tb.fst
+!wave/risc_z80_poc_tb.surf.ron

@@ -1,0 +1,3073 @@
+/// 共通型定義
+pub package RiscZ80Pkg {
+    const MEM_BANK_NUM  : u32 = 4; /// メモリのバンク数
+    const MEM_BANK_DEPTH: u32 = 16; /// 1バンクのワード数
+    const MEM_SIZE      : u32 = MEM_BANK_NUM * MEM_BANK_DEPTH; /// メモリのバイト数
+
+    enum Regs: logic<4> {
+        NONE = 0,
+        BC = 1,
+        DE = 2,
+        HL = 3,
+        AF = 4,
+        IX = 5,
+        IY = 6,
+        SP = 7,
+        IR = 8,
+    }
+
+    enum RegHiLo: logic<2> {
+        NONE = 2'b00,
+        HI = 2'b10,
+        LO = 2'b01,
+        HILO = 2'b11,
+    }
+
+    enum AddrCtl: logic<2> {
+        NONE = 0,
+        ADDR = 1,
+        ADD_ADDR_IMM = 2,
+    }
+
+    enum AluCtl: logic<3> {
+        SELECT1 = 0,
+        SELECT2 = 1,
+        ADD = 2,
+        INC = 3,
+        DEC = 4,
+        COND_NZ = 5,
+        DUMMY6 = 6,
+        DUMMY7 = 7,
+    }
+
+    enum AluSrc2: logic<2> {
+        REG = 0,
+        IMM = 1,
+        MEM = 2,
+        DUMMY3 = 3,
+    }
+
+    enum ForwardSrcMA: logic<2> {
+        D = 0,
+        MW = 1,
+        WB = 2,
+        DUMMY3 = 3,
+    }
+
+    enum ForwardSrcMR: logic<2> {
+        D = 0,
+        WB = 1,
+        DUMMY2 = 2,
+        DUMMY3 = 3,
+    }
+
+    enum ForwardSrcE: logic<2> {
+        D = 0,
+        MW = 1,
+        WB = 2,
+        DUMMY = 3,
+    }
+
+    struct StageFlags {
+        f : logic, //
+        d : logic,
+        ma: logic,
+        mr: logic,
+        e : logic,
+        mw: logic,
+        wb: logic, // bit0
+    }
+
+    union StageVec {
+        s: StageFlags   , // 名前でアクセス: stall.s.d
+        v: logic     <7>, // ビット列でアクセス: stall.v
+    }
+
+    // ----------------------------------------------------
+    /// 制御信号
+    ///
+    /// ハードウェアの動作を切り替える信号(演算選択・マルチプレクサ選択・書き込み有効など)。
+    /// Decode ステージで生成し、以降のステージでは読み出しのみ。
+    struct CtrlSignals {
+        mem_re  : logic  , /// メモリリード要求          (使用: MA, MR)
+        mem_we  : logic  , /// メモリライト要求          (使用: MA, MW)
+        addr_ctl: AddrCtl, /// メモリアドレス算出方法    (使用: MA)
+        alu_ctl : AluCtl , /// ALU制御                   (使用: E)
+        alu_src2: AluSrc2, /// ALU第2オペランド選択      (使用: E)
+        rs1we   : logic  , /// rs1への書き込み許可       (使用: WB)
+        flag_we : logic  , /// フラグの書き込み許可      (使用: WB)
+        flag_re : logic  , /// フラグの読み出し許可      (使用: D)
+        jump    : logic  , /// ジャンプ命令
+        branch  : logic  , /// 条件ジャンプ命令
+    }
+
+    /// デコード情報
+    ///
+    /// 命令から取り出したオペランド情報(レジスタ番号・即値など)。
+    /// Decode ステージで生成し、以降のステージでは読み出しのみ。
+    struct DecodeInfo {
+        instr    : logic  <32>, /// 命令
+        instr_len: logic  <3> , /// 命令長
+        rs1i     : Regs       , /// rs1のレジスタ番号         (使用: D)
+        rs1hl    : RegHiLo    , /// rs1の上位下位選択         (使用: D)
+        rs2i     : Regs       , /// rs2のレジスタ番号         (使用: D)
+        rs2hl    : RegHiLo    , /// rs2の上位下位選択         (使用: D)
+        addri    : Regs       , /// アドレスレジスタ
+        imm      : logic  <16>, /// 即値                      (使用: E)
+    }
+
+    /// パイプラインを流れる命令1個分の情報
+    ///
+    /// 全ステージ間で同じ型を使い、各ステージは前段の値をそのまま次へ渡しつつ、
+    /// 自分が生成した信号だけを上書きする。
+    /// 使用されなくなった後段のフリップフロップは合成時に削除される。
+    struct PipeSignals {
+        ctrl: CtrlSignals, /// 制御信号      (生成: D)
+        dec : DecodeInfo , /// デコード情報  (生成: D)
+        // data: 後段のステージで書き換えられることがある値
+        addr  : logic<16>, /// メモリアドレス(生成: MA, 使用: MR, MW)
+        mem   : logic<16>, /// メモリの値    (生成: MR, 使用: E)
+        flag  : logic<8> , /// フラグ        (生成: D, 使用: E, WB)
+        rs1   : logic<16>, /// rs1の値       (生成: D, 使用: MR, E)
+        rs2   : logic<16>, /// rs2の値       (生成: D, 使用: MR, E)
+        result: logic<16>, /// ALU演算結果   (生成: E, 使用: WB)
+        pc    : logic<16>, /// PC
+    }
+
+    struct HazardSignals {
+        forward_addr_ma: ForwardSrcMA,
+        forward_rs1_ma : ForwardSrcMA,
+        forward_rs2_ma : ForwardSrcMA,
+        forward_rs1_mr : ForwardSrcMR,
+        forward_rs2_mr : ForwardSrcMR,
+        forward_rs1_e  : ForwardSrcE ,
+        forward_rs2_e  : ForwardSrcE ,
+        forward_flag_e : ForwardSrcE ,
+        forward_mem_e  : ForwardSrcE ,
+        stall          : StageVec    ,
+        flush          : StageVec    ,
+    }
+
+    // ----------------------------------------------------
+    function narrow_by_hilo (
+        value: input logic<16>,
+        hilo : input logic<2> ,
+    ) -> logic<16> {
+        return case hilo {
+            2'b11  : value,
+            2'b10  : {8'd0, value[15:8]},
+            2'b01  : {8'd0, value[7:0]},
+            default: 0,
+        };
+    }
+
+    function merge_by_hilo (
+        value : input logic<16>,
+        base  : input logic<16>,
+        hilo  : input logic<2> ,
+        mem_we: input logic    ,
+    ) -> logic<16> {
+        return switch {
+            mem_we || hilo == 2'b11 : value,
+            !mem_we && hilo == 2'b10: {value[7:0], base[7:0]},
+            !mem_we && hilo == 2'b01: {base[15:8], value[7:0]},
+            default                 : 0,
+        };
+    }
+}
+
+module risc_z80_poc (
+    clk          : input clock                         ,
+    rst          : input reset                         ,
+    i_load_we    : input logic                         , /// プログラムロード: 書き込み有効
+    i_load_addr  : input logic<16>                     , /// プログラムロード: バイトアドレス
+    i_load_data  : input logic<8>                      , /// プログラムロード: 書き込みデータ
+    i_reg_init   : input logic<9, 16>                  , /// レジスタのリセット値(添字は Regs)
+    i_flag_init  : input logic<8>                      , /// フラグのリセット値
+    i_mem_init_en: input logic                         , /// 1: リセット中にメモリへ i_mem_init をコピーする(ロードポートは無効)
+    i_mem_init   : input logic<RiscZ80Pkg::MEM_SIZE, 8>, /// メモリの初期値(添字はバイトアドレス)
+) {
+    import RiscZ80Pkg::*;
+
+    // ====================================================
+    // 信号定義
+    // Decode statge (D)
+    var sig_d: PipeSignals;
+    // Memory Addressing stage (MA)
+    var sig_ma : PipeSignals    ;
+    var addr_ma: logic      <16>;
+    // Memory Read stage (MR)
+    var sig_mr: PipeSignals;
+    // Execute stage (E)
+    var sig_e: PipeSignals    ;
+    var pc_e : logic      <16>;
+    // Memory Write stage (MW)
+    var sig_mw : PipeSignals    ;
+    var addr_mw: logic      <16>;
+    var data_mw: logic      <8> ;
+    // Write Back stage (WB)
+    var sig_wb    : PipeSignals    ;
+    var rd_we_wb  : logic          ;
+    var rdi_wb    : Regs           ;
+    var rdhl_wb   : RegHiLo        ;
+    var rd_wb     : logic      <16>;
+    var flag_we_wb: logic          ;
+    var flag_wb   : logic      <8> ;
+    // Hazard (H)
+    var sig_h: HazardSignals;
+
+    // ====================================================
+    // memory (mem)
+    // ポートA: 命令フェッチ(読み出し専用)
+    var a_re_mem  : logic     [4]; // input
+    var a_addr_mem: logic<14> [4]; // input
+    var a_rd_mem  : logic<8>  [4]; // output
+    // ポートB: データアクセス / プログラムロード(読み書き)
+    var b_re_mem  : logic     [4]; // input
+    var b_we_mem  : logic     [4]; // input
+    var b_addr_mem: logic<14> [4]; // input
+    var b_wd_mem  : logic<8>  [4]; // input
+    var b_rd_mem  : logic<8>  [4]; // output
+
+    // データアクセス(Memory Read / Memory Write ステージから接続する)
+    var req_re_mem  : logic     [4]; // output: バンク毎のリード要求
+    var req_we_mem  : logic     [4]; // output: バンク毎の書き込み有効
+    var req_addr_mem: logic<14> [4]; // output: バンク毎のアドレス
+    var req_wd_mem  : logic<8>  [4]; // output: バンク毎の書き込みデータ
+    var resp_rd_mem : logic<8>  [4]; // input : バンク毎の読み出しデータ
+    always_comb {
+        for i in 0..4 {
+            req_re_mem[i]   = 0;
+            req_we_mem[i]   = 0;
+            req_addr_mem[i] = 0;
+            req_wd_mem[i]   = 0;
+        }
+        if sig_ma.ctrl.mem_re {
+            req_re_mem[addr_ma[1:0]]   = 1;
+            req_addr_mem[addr_ma[1:0]] = addr_ma[15:2];
+        }
+        if sig_mw.ctrl.mem_we {
+            req_we_mem[addr_mw[1:0]]   = 1;
+            req_addr_mem[addr_mw[1:0]] = addr_mw[15:2];
+            req_wd_mem[addr_mw[1:0]]   = data_mw;
+        }
+    }
+
+    // ポートBの選択: プログラムロードを優先する
+    // プログラムロードはバイトアドレスの下位2ビットでバンクを選択
+    always_comb {
+        for i in 0..4 {
+            if i_load_we {
+                b_re_mem[i]   = 0;
+                b_we_mem[i]   = i_load_addr[1:0] == i;
+                b_addr_mem[i] = i_load_addr[15:2];
+                b_wd_mem[i]   = i_load_data;
+            } else {
+                b_re_mem[i]   = req_re_mem[i];
+                b_we_mem[i]   = req_we_mem[i];
+                b_addr_mem[i] = req_addr_mem[i];
+                b_wd_mem[i]   = req_wd_mem[i];
+            }
+            resp_rd_mem[i] = b_rd_mem[i];
+        }
+    }
+
+    // メモリ初期値をバンク毎に振り分ける(バイトアドレスの下位2ビットがバンク)
+    var init_mem: logic<MEM_BANK_DEPTH, 8> [MEM_BANK_NUM];
+    always_comb {
+        for b in 0..MEM_BANK_NUM {
+            for w in 0..MEM_BANK_DEPTH {
+                init_mem[b][w] = i_mem_init[w * MEM_BANK_NUM + b];
+            }
+        }
+    }
+
+    for i in 0..4 :g_mem_bank {
+        inst mem_bank: SimBSRAM #(
+            DEPTH: MEM_BANK_DEPTH,
+        ) (
+            i_clk    : clk          ,
+            i_rst    : rst          ,
+            i_init_en: i_mem_init_en,
+            i_init   : init_mem[i]  ,
+            i_a_re   : a_re_mem[i]  ,
+            i_a_addr : a_addr_mem[i],
+            o_a_data : a_rd_mem[i]  ,
+            i_b_re   : b_re_mem[i]  ,
+            i_b_we   : b_we_mem[i]  ,
+            i_b_addr : b_addr_mem[i],
+            i_b_data : b_wd_mem[i]  ,
+            o_b_data : b_rd_mem[i]  ,
+        );
+    }
+
+    // ====================================================
+    // Prefetch (pf)
+    var inst_len_pf: logic<3>     ; // input
+    var addr_pf    : logic<16>    ; // output
+    var window_pf  : logic<8>  [4]; // output
+    var avail_pf   : logic<5>     ; // output
+    var re_pf      : logic        ; // output
+    var ra_pf      : logic<14> [4]; // output
+    var rd_pf      : logic<8>  [4]; // input
+
+    inst pfu: PrefetchUnit (
+        i_clk        : clk            ,
+        i_rst        : rst            ,
+        i_flush      : sig_h.flush.s.f,
+        i_new_addr   : pc_e           ,
+        i_consume_len: inst_len_pf    ,
+        o_addr       : addr_pf        ,
+        o_window     : window_pf      ,
+        o_avail      : avail_pf       ,
+        o_bank_re    : re_pf          ,
+        o_bank_addr  : ra_pf          ,
+        i_bank_data  : rd_pf          ,
+    );
+
+    // メモリ(ポートA)とプリフェッチユニットを接続
+    always_comb {
+        for i in 0..4 {
+            a_re_mem[i]   = re_pf;
+            a_addr_mem[i] = ra_pf[i];
+            rd_pf[i]      = a_rd_mem[i];
+        }
+    }
+
+    // ====================================================
+    // Fetch Stage (f)
+    var inst_f    : logic<8>  [4]; // output : フェッチ命令
+    var inst_len_f: logic<3>     ; // output : フェッチ命令長
+    var next_pc_f : logic<16>    ;
+
+    inst fetch: FetchStage (
+        i_clk     : clk            ,
+        i_rst     : rst            ,
+        i_flush   : sig_h.flush.s.f,
+        i_window  : window_pf      ,
+        i_avail   : avail_pf       ,
+        o_inst    : inst_f         ,
+        o_inst_len: inst_len_f     ,
+    );
+
+    // フェッチとプリフェッチを接続
+    always_comb {
+        inst_len_pf = if sig_h.stall.s.f ? 0 : inst_len_f;
+    }
+
+    // PC
+    assign next_pc_f = addr_pf + inst_len_pf;
+
+    // ====================================================
+    // Fetch -> Decode
+    var next_sig_d: PipeSignals;
+
+    always_comb {
+        next_sig_d                  = 0;
+        next_sig_d.dec.instr[31:24] = inst_f[0];
+        next_sig_d.dec.instr[23:16] = inst_f[1];
+        next_sig_d.dec.instr[15:8]  = inst_f[2];
+        next_sig_d.dec.instr[7:0]   = inst_f[3];
+        next_sig_d.dec.instr_len    = inst_len_f;
+        next_sig_d.pc               = next_pc_f;
+    }
+
+    inst pr_d: PipeReg #(
+        T: PipeSignals,
+    ) (
+        i_clk  : clk            ,
+        i_rst  : rst            ,
+        i_stall: sig_h.stall.s.d,
+        i_flush: sig_h.flush.s.d,
+        i_d    : next_sig_d     ,
+        o_q    : sig_d          ,
+    );
+
+    // ====================================================
+    // Decode stage (D)
+    var ctrl_d: CtrlSignals    ;
+    var dec_d : DecodeInfo     ;
+    var rs1_d : logic      <16>;
+    var rs2_d : logic      <16>;
+    var addr_d: logic      <16>;
+    var flag_d: logic      <8> ;
+
+    inst decode: DecodeStage (
+        i_hazard  : sig_h              ,
+        i_inst    : sig_d.dec.instr    ,
+        i_inst_len: sig_d.dec.instr_len,
+        o_ctrl    : ctrl_d             ,
+        o_dec     : dec_d              ,
+    );
+
+    // read register-file
+    inst regfile: RegisterFile (
+        i_clk  : clk        ,
+        i_rst  : rst        ,
+        i_init : i_reg_init ,
+        i_rs1i : dec_d.rs1i ,
+        i_rs1hl: dec_d.rs1hl,
+        o_rs1  : rs1_d      ,
+        i_rs2i : dec_d.rs2i ,
+        i_rs2hl: dec_d.rs2hl,
+        o_rs2  : rs2_d      ,
+        i_addri: dec_d.addri,
+        o_addr : addr_d     ,
+        i_rd_we: rd_we_wb   ,
+        i_rdi  : rdi_wb     ,
+        i_rdhl : rdhl_wb    ,
+        i_rd   : rd_wb      ,
+    );
+
+    inst flag: Flag (
+        i_clk : clk           ,
+        i_rst : rst           ,
+        i_init: i_flag_init   ,
+        i_we  : flag_we_wb    ,
+        i_flag: flag_wb       ,
+        i_re  : ctrl_d.flag_re,
+        o_flag: flag_d        ,
+    );
+
+    // ====================================================
+    // Decode -> Memory Addressing
+    var next_sig_ma: PipeSignals;
+
+    always_comb {
+        next_sig_ma      = 0;
+        next_sig_ma      = sig_d;
+        next_sig_ma.ctrl = ctrl_d;
+        next_sig_ma.dec  = dec_d;
+        next_sig_ma.rs1  = rs1_d;
+        next_sig_ma.rs2  = rs2_d;
+        next_sig_ma.addr = addr_d;
+        next_sig_ma.flag = flag_d;
+    }
+
+    inst pr_ma: PipeReg #(
+        T: PipeSignals,
+    ) (
+        i_clk  : clk             ,
+        i_rst  : rst             ,
+        i_stall: sig_h.stall.s.ma,
+        i_flush: sig_h.flush.s.ma,
+        i_d    : next_sig_ma     ,
+        o_q    : sig_ma          ,
+    );
+
+    // ====================================================
+    // Memory Addressing stage (MA)
+    var hazard_addr_ma: logic<16>;
+    var hazard_rs1_ma : logic<16>;
+    var hazard_rs2_ma : logic<16>;
+
+    // ハザード:
+    inst mux_hazard_rs1_ma: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_rs1_ma,
+        i_d0 : sig_ma.rs1          ,
+        i_d1 : 0                   ,
+        i_d2 : sig_wb.result       ,
+        i_d3 : 0                   ,
+        o_y  : hazard_rs1_ma       ,
+    );
+
+    inst mux_hazard_rs2_ma: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_rs2_ma,
+        i_d0 : sig_ma.rs2          ,
+        i_d1 : 0                   ,
+        i_d2 : sig_wb.result       ,
+        i_d3 : 0                   ,
+        o_y  : hazard_rs2_ma       ,
+    );
+
+    inst mux_hazard_addr_ma: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_addr_ma,
+        i_d0 : sig_ma.addr          ,
+        i_d1 : sig_mw.result        ,
+        i_d2 : sig_wb.result        ,
+        i_d3 : 0                    ,
+        o_y  : hazard_addr_ma       ,
+    );
+
+    always_comb {
+        addr_ma = 0;
+        case sig_ma.ctrl.addr_ctl {
+            AddrCtl::ADDR        : addr_ma = hazard_addr_ma;
+            AddrCtl::ADD_ADDR_IMM: addr_ma = hazard_addr_ma + sig_ma.dec.imm;
+        }
+    }
+
+    // ====================================================
+    // Memory Addressing -> Memory Read
+    var next_sig_mr: PipeSignals;
+
+    always_comb {
+        next_sig_mr      = sig_ma;
+        next_sig_mr.rs1  = hazard_rs1_ma;
+        next_sig_mr.rs2  = hazard_rs2_ma;
+        next_sig_mr.addr = addr_ma;
+    }
+
+    inst pr_mr: PipeReg #(
+        T: PipeSignals,
+    ) (
+        i_clk  : clk             ,
+        i_rst  : rst             ,
+        i_stall: sig_h.stall.s.mr,
+        i_flush: sig_h.flush.s.mr,
+        i_d    : next_sig_mr     ,
+        o_q    : sig_mr          ,
+    );
+
+    // ====================================================
+    // Memory Read stage (MR)
+    var data_mr: logic<16>;
+    var rs1_mr : logic<16>;
+    var rs2_mr : logic<16>;
+
+    always_comb {
+        data_mr      = 0;
+        data_mr[7:0] = if sig_mr.ctrl.mem_re ? resp_rd_mem[sig_mr.addr[1:0]] : 0;
+    }
+
+    // ハザード:
+    inst mux_hazard_rs1_mr: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_rs1_mr,
+        i_d0 : sig_mr.rs1          ,
+        i_d1 : sig_wb.result       ,
+        i_d2 : 0                   ,
+        i_d3 : 0                   ,
+        o_y  : rs1_mr              ,
+    );
+
+    inst mux_hazard_rs2_mr: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_rs2_mr,
+        i_d0 : sig_mr.rs2          ,
+        i_d1 : sig_wb.result       ,
+        i_d2 : 0                   ,
+        i_d3 : 0                   ,
+        o_y  : rs2_mr              ,
+    );
+
+    // ====================================================
+    // Memory Read -> Execute
+    var next_sig_e: PipeSignals;
+
+    always_comb {
+        next_sig_e     = sig_mr;
+        next_sig_e.mem = data_mr;
+        next_sig_e.rs1 = rs1_mr;
+        next_sig_e.rs2 = rs2_mr;
+    }
+
+    inst pr_e: PipeReg #(
+        T: PipeSignals,
+    ) (
+        i_clk  : clk            ,
+        i_rst  : rst            ,
+        i_stall: sig_h.stall.s.e,
+        i_flush: sig_h.flush.s.e,
+        i_d    : next_sig_e     ,
+        o_q    : sig_e          ,
+    );
+
+    // ====================================================
+    // Execute stage (E)
+    var alu_result_e: logic<16>;
+    var flag_e      : logic<8> ;
+    var cond_e      : logic    ;
+
+    inst execute: ExecuteStage (
+        i_sig   : sig_e       ,
+        i_sig_mw: sig_mw      ,
+        i_sig_wb: sig_wb      ,
+        i_hazard: sig_h       ,
+        o_result: alu_result_e,
+        o_flag  : flag_e      ,
+        o_cond  : cond_e      ,
+    );
+
+    assign pc_e = sig_e.pc + sig_e.dec.imm;
+
+    // ====================================================
+    // Execute -> Memory Write
+    var next_sig_mw: PipeSignals;
+
+    always_comb {
+        next_sig_mw        = sig_e;
+        next_sig_mw.result = alu_result_e;
+        next_sig_mw.flag   = flag_e;
+    }
+
+    inst pr_mw: PipeReg #(
+        T: PipeSignals,
+    ) (
+        i_clk  : clk             ,
+        i_rst  : rst             ,
+        i_stall: sig_h.stall.s.mw,
+        i_flush: sig_h.flush.s.mw,
+        i_d    : next_sig_mw     ,
+        o_q    : sig_mw          ,
+    );
+
+    // ====================================================
+    // Memory Write stage (MW)
+
+    always_comb {
+        addr_mw = 0;
+        data_mw = 0;
+        if sig_mw.ctrl.mem_we {
+            addr_mw = sig_mw.addr;
+            data_mw = sig_mw.result[7:0];
+        }
+    }
+
+    // ====================================================
+    // Memory Write -> Write Back
+    var next_sig_wb: PipeSignals;
+
+    always_comb {
+        next_sig_wb = sig_mw;
+    }
+
+    inst pr_wb: PipeReg #(
+        T: PipeSignals,
+    ) (
+        i_clk  : clk             ,
+        i_rst  : rst             ,
+        i_stall: sig_h.stall.s.wb,
+        i_flush: sig_h.flush.s.wb,
+        i_d    : next_sig_wb     ,
+        o_q    : sig_wb          ,
+    );
+
+    // ====================================================
+    // Write Back stage (WB)
+
+    always_comb {
+        rd_we_wb = sig_wb.ctrl.rs1we;
+        rdi_wb   = sig_wb.dec.rs1i;
+        rdhl_wb  = sig_wb.dec.rs1hl;
+        rd_wb    = sig_wb.result;
+    }
+
+    always_comb {
+        flag_we_wb = sig_wb.ctrl.flag_we;
+        flag_wb    = sig_wb.flag;
+    }
+
+    // ====================================================
+    // Hazard (H)
+    var stall_h: StageVec; // Hazard ユニットが立てる(原因となるステージだけ)
+    var hold_h : StageVec; // 実際に値を保持するステージ
+    var flush_h: StageVec; // NOP を入れるステージ
+    var kill_h : StageVec;
+
+    always_comb {
+        sig_h   = 0;
+        stall_h = 0;
+        flush_h = 0;
+        // メモリアドレスのハザード
+        if sig_e.ctrl.rs1we && sig_e.dec.rs1i == sig_ma.dec.addri {
+            stall_h.s.ma = 1;
+        }
+        if sig_mr.ctrl.rs1we && sig_mr.dec.rs1i == sig_ma.dec.addri {
+            stall_h.s.ma = 1;
+        }
+        // レジスタアクセスのハザード
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_ma.dec.rs1i {
+            sig_h.forward_rs1_ma = ForwardSrcMA::WB;
+        }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_ma.dec.rs2i {
+            sig_h.forward_rs2_ma = ForwardSrcMA::WB;
+        }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_mr.dec.rs1i {
+            sig_h.forward_rs1_mr = ForwardSrcMR::WB;
+        }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_mr.dec.rs2i {
+            sig_h.forward_rs2_mr = ForwardSrcMR::WB;
+        }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.rs1i {
+            sig_h.forward_rs1_e = ForwardSrcE::WB;
+        }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.rs2i {
+            sig_h.forward_rs2_e = ForwardSrcE::WB;
+        }
+        if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_e.dec.rs1i {
+            sig_h.forward_rs1_e = ForwardSrcE::MW;
+        }
+        if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_e.dec.rs2i {
+            sig_h.forward_rs2_e = ForwardSrcE::MW;
+        }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_ma.dec.addri {
+            sig_h.forward_addr_ma = ForwardSrcMA::WB;
+        }
+        if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_ma.dec.addri {
+            sig_h.forward_addr_ma = ForwardSrcMA::MW;
+        }
+        // メモリアクセスのハザード
+        if sig_mw.ctrl.mem_we && sig_e.ctrl.mem_re && sig_mw.addr == sig_e.addr {
+            sig_h.forward_mem_e = ForwardSrcE::MW;
+        }
+        // フラグのハザード
+        if sig_mw.ctrl.flag_we && sig_mw.flag != sig_e.flag {
+            sig_h.forward_flag_e = ForwardSrcE::MW;
+        }
+        // 制御ハザード
+        if sig_e.ctrl.branch && cond_e {
+            flush_h.s.e = 1;
+        }
+
+        sig_h.stall.v = hold_h.v;
+        sig_h.flush.v = kill_h.v;
+    }
+
+    // stall と flush の処理
+    always_comb {
+        // 要求のあったステージ以前(F側)をストールする
+        hold_h.v[0] = stall_h.v[0];
+        for i in 1..7 {
+            hold_h.v[i] = stall_h.v[i] | hold_h.v[i - 1];
+        }
+        // 要求のあったステージ以前(F側)のステージを flush する
+        kill_h.v[0] = flush_h.v[0];
+        for i in 1..7 {
+            kill_h.v[i] = flush_h.v[i] | kill_h.v[i - 1];
+        }
+        // ストールで保持しているステージの直後にも NOP を入れる(バブル)
+        kill_h.v = kill_h.v | ((hold_h >> 1) & ~hold_h.v);
+    }
+}
+
+// ==================================================================
+// パイプライン ステージ
+// ==================================================================
+
+/// フェッチステージ
+///
+/// プリフェッチウィンドウの先頭から命令長を判定し、1命令分のバイト列を切り出す。
+/// 命令全体がまだ揃っていない場合は o_inst_len = 0 (フェッチなし) とする。
+pub module FetchStage (
+    i_clk     : input  clock       ,
+    i_rst     : input  reset       ,
+    i_flush   : input  logic       ,
+    i_window  : input  logic<8> [4], /// プリフェッチウィンドウ(先頭4バイト)
+    i_avail   : input  logic<5>    , /// プリフェッチウィンドウの有効バイト数
+    o_inst    : output logic<8> [4], /// フェッチ命令(命令長を超えるバイトは0)
+    o_inst_len: output logic<3>    , /// フェッチ命令長(0: フェッチなし)
+) {
+    import RiscZ80Pkg::*;
+
+    var halted_f: logic;
+
+    always_ff {
+        if_reset {
+            halted_f = 0;
+        } else if i_flush {
+            halted_f = 0;
+        } else if o_inst_len != 0 && o_inst[0] == 8'h76 {
+            halted_f = 1;
+        }
+    }
+
+    // 命令長判定処理
+    always_comb {
+        o_inst_len = 0;
+        if !halted_f && i_avail >: 0 {
+            switch {
+                i_window[0] == 8'h05 && i_avail >= 1                        : o_inst_len = 1; // DEC B
+                i_window[0] == 8'h06 && i_avail >= 2                        : o_inst_len = 2; // LD B,n
+                i_window[0] == 8'h20 && i_avail >= 2                        : o_inst_len = 2; // JR NZ,e
+                i_window[0] == 8'h3e && i_avail >= 2                        : o_inst_len = 2; // LD A,n
+                i_window[0] == 8'h47 && i_avail >= 1                        : o_inst_len = 1; // LD B,A
+                i_window[0] == 8'h5f && i_avail >= 1                        : o_inst_len = 1; // LD E,A
+                i_window[0] == 8'h00 && i_avail >= 1                        : o_inst_len = 1; // NOP
+                i_window[0] == 8'h76 && i_avail >= 1                        : o_inst_len = 1; // HALT
+                i_window[0] == 8'h7b && i_avail >= 1                        : o_inst_len = 1; // LD A,E
+                i_window[0] == 8'hdd && i_window[1] == 8'h21 && i_avail >= 4: o_inst_len = 4; // LD IX,nn
+                i_window[0] == 8'hdd && i_window[1] == 8'h23 && i_avail >= 2: o_inst_len = 2; // INC IX
+                i_window[0] == 8'hdd && i_window[1] == 8'h77 && i_avail >= 3: o_inst_len = 3; // LD (IX+d),A
+                i_window[0] == 8'hdd && i_window[1] == 8'h46 && i_avail >= 3: o_inst_len = 3; // LD B,(IX+d)
+                i_window[0] == 8'hdd && i_window[1] == 8'h86 && i_avail >= 3: o_inst_len = 3; // ADD A,(IX+d)
+                default                                                     : o_inst_len = 0;
+            }
+        }
+    }
+
+    // 命令を読み出し
+    always_comb {
+        for i in 0..4 {
+            if i <: o_inst_len {
+                o_inst[i] = i_window[i];
+            } else {
+                o_inst[i] = 0;
+            }
+        }
+    }
+}
+
+/// デコードステージ
+///
+/// フェッチ済み命令をデコードし、レジスタ番号・即値・ALU制御信号を生成する。
+pub module DecodeStage (
+    i_hazard  : input  HazardSignals    ,
+    i_inst    : input  logic        <32>, /// デコード対象の命令
+    i_inst_len: input  logic        <3> , /// 命令長(0: 命令なし)
+    o_ctrl    : output CtrlSignals      , /// 制御信号
+    o_dec     : output DecodeInfo       , /// デコード情報
+) {
+    import RiscZ80Pkg::*;
+
+    var instr: logic<8> [4];
+
+    always_comb {
+        instr[0] = i_inst[31:24];
+        instr[1] = i_inst[23:16];
+        instr[2] = i_inst[15:8];
+        instr[3] = i_inst[7:0];
+    }
+
+    always_comb {
+        o_ctrl          = 0;
+        o_dec           = 0;
+        o_dec.instr     = i_inst;
+        o_dec.instr_len = i_inst_len;
+        #[cond_type(unique0)]
+        switch {
+            // DEC B
+            instr[0] == 8'h05 && i_inst_len == 1: {
+                o_dec.instr    = {instr[0], 8'd0, 8'd0, 8'd0};
+                o_ctrl.alu_ctl = AluCtl::DEC;
+                o_ctrl.flag_re = 1;
+                o_ctrl.flag_we = 1;
+                o_ctrl.rs1we   = 1;
+                o_dec.rs1i     = Regs::BC;
+                o_dec.rs1hl    = RegHiLo::HI;
+            }
+            // JR NZ,e
+            instr[0] == 8'h20 && i_inst_len == 2: {
+                o_dec.instr    = {instr[0], instr[1], 8'd0, 8'd0};
+                o_ctrl.alu_ctl = AluCtl::COND_NZ;
+                o_ctrl.branch  = 1;
+                o_dec.imm      = {instr[1][7] repeat 8, instr[1]};
+            }
+            // LD B,n
+            instr[0] == 8'h06 && i_inst_len == 2: {
+                o_dec.instr     = {instr[0], instr[1], 8'd0, 8'd0};
+                o_ctrl.alu_ctl  = AluCtl::SELECT2;
+                o_ctrl.alu_src2 = AluSrc2::IMM;
+                o_ctrl.rs1we    = 1;
+                o_dec.rs1i      = Regs::BC;
+                o_dec.rs1hl     = RegHiLo::HI;
+                o_dec.imm       = {8'd0, instr[1]};
+            }
+            // LD A,n
+            instr[0] == 8'h3e && i_inst_len == 2: {
+                o_dec.instr     = {instr[0], instr[1], 8'd0, 8'd0};
+                o_ctrl.alu_ctl  = AluCtl::SELECT2;
+                o_ctrl.alu_src2 = AluSrc2::IMM;
+                o_ctrl.rs1we    = 1;
+                o_dec.rs1i      = Regs::AF;
+                o_dec.rs1hl     = RegHiLo::HI;
+                o_dec.imm       = {8'd0, instr[1]};
+            }
+            // LD B,A
+            instr[0] == 8'h47 && i_inst_len == 1: {
+                o_dec.instr    = {instr[0], 8'd0, 8'd0, 8'd0};
+                o_ctrl.alu_ctl = AluCtl::SELECT2;
+                o_ctrl.rs1we   = 1;
+                o_dec.rs1i     = Regs::BC;
+                o_dec.rs1hl    = RegHiLo::HI;
+                o_dec.rs2i     = Regs::AF;
+                o_dec.rs2hl    = RegHiLo::HI;
+            }
+            // LD E,A
+            instr[0] == 8'h5F && i_inst_len == 1: {
+                o_dec.instr    = {instr[0], 8'd0, 8'd0, 8'd0};
+                o_ctrl.alu_ctl = AluCtl::SELECT2;
+                o_ctrl.rs1we   = 1;
+                o_dec.rs1i     = Regs::DE;
+                o_dec.rs1hl    = RegHiLo::LO;
+                o_dec.rs2i     = Regs::AF;
+                o_dec.rs2hl    = RegHiLo::HI;
+            }
+            // LD A,E
+            instr[0] == 8'h7B && i_inst_len == 1: {
+                o_dec.instr    = {instr[0], 8'd0, 8'd0, 8'd0};
+                o_ctrl.alu_ctl = AluCtl::SELECT2;
+                o_ctrl.rs1we   = 1;
+                o_dec.rs1i     = Regs::AF;
+                o_dec.rs1hl    = RegHiLo::HI;
+                o_dec.rs2i     = Regs::DE;
+                o_dec.rs2hl    = RegHiLo::LO;
+            }
+            // LD IX, nn
+            instr[0] == 8'hdd && instr[1] == 8'h21 && i_inst_len == 4: {
+                o_dec.instr     = {instr[0], instr[1], instr[2], instr[3]};
+                o_ctrl.alu_ctl  = AluCtl::SELECT2;
+                o_ctrl.alu_src2 = AluSrc2::IMM;
+                o_ctrl.rs1we    = 1;
+                o_dec.rs1i      = Regs::IX;
+                o_dec.rs1hl     = RegHiLo::HILO;
+                o_dec.imm       = {instr[3], instr[2]};
+            }
+            // INC IX
+            instr[0] == 8'hdd && instr[1] == 8'h23 && i_inst_len == 2: {
+                o_dec.instr    = {instr[0], instr[1], 8'd0, 8'd0};
+                o_ctrl.alu_ctl = AluCtl::INC;
+                o_ctrl.rs1we   = 1;
+                o_dec.rs1i     = Regs::IX;
+                o_dec.rs1hl    = RegHiLo::HILO;
+            }
+            // LD B, (IX+d)
+            instr[0] == 8'hdd && instr[1] == 8'h46 && i_inst_len == 3: {
+                o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
+                o_ctrl.mem_re   = 1;
+                o_ctrl.addr_ctl = AddrCtl::ADD_ADDR_IMM;
+                o_ctrl.alu_ctl  = AluCtl::SELECT2;
+                o_ctrl.alu_src2 = AluSrc2::MEM;
+                o_ctrl.rs1we    = 1;
+                o_dec.rs1i      = Regs::BC;
+                o_dec.rs1hl     = RegHiLo::HI;
+                o_dec.addri     = Regs::IX;
+                o_dec.imm       = {instr[2][7] repeat 8, instr[2]};
+            }
+            // LD (IX+d), A
+            instr[0] == 8'hdd && instr[1] == 8'h77 && i_inst_len == 3: {
+                o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
+                o_ctrl.mem_we   = 1;
+                o_ctrl.addr_ctl = AddrCtl::ADD_ADDR_IMM;
+                o_ctrl.alu_ctl  = AluCtl::SELECT2;
+                o_dec.addri     = Regs::IX;
+                o_dec.rs2i      = Regs::AF;
+                o_dec.rs2hl     = RegHiLo::HI;
+                o_dec.imm       = {instr[2][7] repeat 8, instr[2]};
+            }
+            // ADD A, (IX+d)
+            instr[0] == 8'hdd && instr[1] == 8'h86 && i_inst_len == 3: {
+                o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
+                o_ctrl.mem_re   = 1;
+                o_ctrl.addr_ctl = AddrCtl::ADD_ADDR_IMM;
+                o_ctrl.alu_ctl  = AluCtl::ADD;
+                o_ctrl.alu_src2 = AluSrc2::MEM;
+                o_ctrl.rs1we    = 1;
+                o_dec.rs1i      = Regs::AF;
+                o_dec.rs1hl     = RegHiLo::HI;
+                o_dec.addri     = Regs::IX;
+                o_dec.imm       = {instr[2][7] repeat 8, instr[2]};
+            }
+        }
+    }
+}
+
+/// 実行ステージ
+///
+/// ALUの第2オペランドを選択し、ALU演算を行う。
+pub module ExecuteStage (
+    i_sig   : input  PipeSignals      ,
+    i_sig_mw: input  PipeSignals      ,
+    i_sig_wb: input  PipeSignals      ,
+    i_hazard: input  HazardSignals    ,
+    o_result: output logic        <16>, /// ALU演算結果
+    o_cond  : output logic            , /// 条件成立
+    o_flag  : output logic        <8> ,
+) {
+    import RiscZ80Pkg::*;
+
+    var hazard_rs1  : logic<16>;
+    var hazard_rs2  : logic<16>;
+    var hazard_flag : logic<8> ;
+    var hazard_mem  : logic<16>;
+    var rs2_narrowed: logic<16>;
+    var alu_op1     : logic<16>;
+    var alu_op2     : logic<16>;
+    var alu_out     : logic<16>;
+    var flag        : logic<8> ;
+    var cond        : logic    ;
+
+    always_comb {
+        rs2_narrowed = narrow_by_hilo(hazard_rs2, i_sig.dec.rs2hl);
+        alu_op1      = narrow_by_hilo(hazard_rs1, i_sig.dec.rs1hl);
+    }
+
+    // オペランド選択
+    inst mux_hazard_op1: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: i_hazard.forward_rs1_e,
+        i_d0 : i_sig.rs1             ,
+        i_d1 : i_sig_mw.result       ,
+        i_d2 : i_sig_wb.result       ,
+        i_d3 : 0                     ,
+        o_y  : hazard_rs1            ,
+    );
+
+    inst mux_hazard_reg_op2: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: i_hazard.forward_rs2_e,
+        i_d0 : i_sig.rs2             ,
+        i_d1 : i_sig_mw.result       ,
+        i_d2 : i_sig_wb.result       ,
+        i_d3 : 0                     ,
+        o_y  : hazard_rs2            ,
+    );
+
+    inst mux_hazard_mem_op2: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: i_hazard.forward_mem_e,
+        i_d0 : i_sig.mem             ,
+        i_d1 : i_sig_mw.result       ,
+        i_d2 : 0                     ,
+        i_d3 : 0                     ,
+        o_y  : hazard_mem            ,
+    );
+
+    inst mux_hazard_flag: mux4 #(
+        T: logic<8>,
+    ) (
+        i_sel: i_hazard.forward_flag_e,
+        i_d0 : i_sig.flag             ,
+        i_d1 : i_sig_mw.flag          ,
+        i_d2 : i_sig_wb.flag          ,
+        i_d3 : 0                      ,
+        o_y  : hazard_flag            ,
+    );
+
+    inst mux_op2: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: i_sig.ctrl.alu_src2,
+        i_d0 : rs2_narrowed       ,
+        i_d1 : i_sig.dec.imm      ,
+        i_d2 : hazard_mem         ,
+        i_d3 : 0                  ,
+        o_y  : alu_op2            ,
+    );
+
+    // ALU
+    always_comb {
+        flag    = i_sig.flag;
+        alu_out = 0;
+        cond    = 0;
+        case i_sig.ctrl.alu_ctl {
+            AluCtl::SELECT1: alu_out = alu_op1;
+            AluCtl::SELECT2: alu_out = alu_op2;
+            AluCtl::ADD    : alu_out = alu_op1 + alu_op2;
+            AluCtl::INC    : alu_out = alu_op1 + 1;
+            AluCtl::DEC    : {
+                alu_out = alu_op1 - 1;
+                flag[6] = if alu_out == 0 ? 1 : 0;
+            }
+            AluCtl::COND_NZ: {
+                cond = !hazard_flag[6];
+            }
+        }
+    }
+
+    assign o_result = merge_by_hilo(alu_out, hazard_rs1, i_sig.dec.rs1hl, i_sig.ctrl.mem_we);
+    assign o_flag   = flag;
+    assign o_cond   = cond;
+}
+
+// ==================================================================
+// utils
+// ==================================================================
+
+// mux
+module mux4 #(
+    param T   : type = logic,
+    param INIT: T    = 0    ,
+) (
+    i_sel: input  logic<2>,
+    i_d0 : input  T       ,
+    i_d1 : input  T       ,
+    i_d2 : input  T       ,
+    i_d3 : input  T       ,
+    o_y  : output T       ,
+) {
+    assign o_y = case i_sel {
+        0      : i_d0,
+        1      : i_d1,
+        2      : i_d2,
+        default: i_d3,
+    };
+}
+
+/// パイプラインレジスタ
+///
+/// ステージ間で受け渡すデータ(型 T)を1クロック遅延させる。
+pub module PipeReg #(
+    param T   : type = logic, /// 保持するデータの型
+    param INIT: T    = 0    , /// リセット値(全フィールド0 = NOP)
+) (
+    i_clk  : input  clock, /// クロック
+    i_rst  : input  reset, /// リセット
+    i_stall: input  logic, /// ストール
+    i_flush: input  logic, /// NOP を挿入
+    i_d    : input  T    , /// 前段からの入力
+    o_q    : output T    , /// 次段への出力
+) {
+    always_ff {
+        if_reset {
+            o_q = INIT;
+        } else if i_flush {
+            o_q = INIT;
+        } else if !i_stall {
+            o_q = i_d;
+        }
+    }
+}
+
+/// BSRAM 1バンクの動作モデル（デュアルポート、同期読み出し）
+///
+/// - ポートA: 読み出し専用(命令フェッチ用)
+/// - ポートB: 読み書き(データアクセス・プログラムロード用)
+///
+/// ポートBで読み出しと書き込みを同時に要求すると、書き込み前の値を読み出す(read-before-write)。
+/// 両ポートから同じアドレスに同時アクセスした場合、ポートAは書き込み前の値を読み出す。
+/// 書き込みはリセットの影響を受けない(リセット中にプログラムをロードできる)。
+/// ただし i_init_en = 1 のときは、リセット中に i_init を全ワードへコピーする
+/// (シミュレーション用。このときポートBの書き込みは無視する)。
+pub module SimBSRAM #(
+    param DEPTH: u32 = 16, /// ワード数
+) (
+    i_clk    : input clock          , /// クロック
+    i_rst    : input reset          , /// リセット
+    i_init_en: input logic          , /// 1: リセット中に i_init をコピーする
+    i_init   : input logic<DEPTH, 8>, /// 初期値
+
+    i_a_re  : input  logic    , /// ポートA: リード要求
+    i_a_addr: input  logic<14>, /// ポートA: アドレス
+    o_a_data: output logic<8> , /// ポートA: 読み出しデータ
+    i_b_re  : input  logic    , /// ポートB: リード要求
+    i_b_we  : input  logic    , /// ポートB: ライト要求
+    i_b_addr: input  logic<14>, /// ポートB: アドレス(読み書き共通)
+    i_b_data: input  logic<8> , /// ポートB: 書き込みデータ
+    o_b_data: output logic<8> , /// ポートB: 読み出しデータ
+) {
+    const AW : u32              = $clog2(DEPTH);
+    var   mem: logic<8> [DEPTH];
+
+    // ポートB 書き込み / 初期値のコピー
+    // 初期値を入力ポートから与えるため、if_reset(定数のみ可)ではなく
+    // i_rst を通常の条件として扱う(reset_type = sync_high が前提)
+    always_ff (i_clk) {
+        if i_rst && i_init_en {
+            for i in 0..DEPTH {
+                mem[i] = i_init[i];
+            }
+        } else if i_b_we {
+            mem[i_b_addr[AW - 1:0]] = i_b_data;
+        }
+    }
+
+    // ポートA 読み出し
+    always_ff {
+        if_reset {
+            o_a_data = 0;
+        } else if i_a_re {
+            o_a_data = mem[i_a_addr[AW - 1:0]];
+        }
+    }
+
+    // ポートB 読み出し
+    always_ff {
+        if_reset {
+            o_b_data = 0;
+        } else if i_b_re {
+            o_b_data = mem[i_b_addr[AW - 1:0]];
+        }
+    }
+}
+
+/// プリフェッチユニット
+///
+/// パラメータ制約:
+/// - MAX_INSTRUCTION_LENGTH : 2の冪
+/// - PFB_SIZE : 2の冪
+/// - 2^BANK_DEPTH <= MAX_INSTRUCTION_LENGTH <= PFB_SIZE - 2^BANK_DEPTH
+/// - BANK_DEPTH >= 1
+/// - BANK_DEPTH < ADDR_DEPTH
+///
+/// ```wavedrom
+/// {signal: [
+///   {name: 'clk',           wave: 'p.........'},
+///   {name: 'rst',           wave: '10........'},
+///   {name: 'flush',         wave: '010.......'},
+///   {name: 'new_addr',      wave: 'x=x.......', data: ['2']},
+///   {name: 'consume_len',   wave: '0.....==0.', data: ['1', '3']},
+///   {name: 'window[0]',     wave: 'x0..=..==.', data: ['0x12', '0x13', '0x16']},
+///   {name: 'window[1]',     wave: 'x0..=..==.', data: ['0x13', '0x14', '0x17']},
+///   {name: 'window[2]',     wave: 'x0..=..==.', data: ['0x14', '0x15', '0x18']},
+///   {name: 'window[3]',     wave: 'x0..=..==.', data: ['0x15', '0x16', '0x19']},
+///   {name: 'avail',         wave: 'x0..=====.', data: ['4', '8', '12', '15', '12']},
+///   {name: 'bank_re',       wave: 'x01...0.10'},
+///   {name: 'bank_addr[0]',  wave: 'x0=====..=', data: ['1', '2', '3', '4', '5', '6']},
+///   {name: 'bank_addr[1]',  wave: 'x0=====..=', data: ['1', '2', '3', '4', '5', '6']},
+///   {name: 'bank_addr[2]',  wave: 'x0.====..=', data: ['1', '2', '3', '4', '5']},
+///   {name: 'bank_addr[3]',  wave: 'x0.====..=', data: ['1', '2', '3', '4', '5']},
+///   {name: 'bank_data[0]',  wave: 'xxx====x.=', data: ['0x14', '0x18', '0x1C', '0x20', '0x24']},
+///   {name: 'bank_data[1]',  wave: 'xxx====x.=', data: ['0x15', '0x19', '0x1D', '0x21', '0x25']},
+///   {name: 'bank_data[2]',  wave: 'xxx====x.=', data: ['0x12', '0x16', '0x1A', '0x1E', '0x22']},
+///   {name: 'bank_data[3]',  wave: 'xxx====x.=', data: ['0x13', '0x17', '0x1B', '0x1F', '0x23']},
+/// ]}
+/// ```
+pub module PrefetchUnit #(
+    param ADDR_DEPTH            : u16 = 16, /// アドレスのビット幅
+    param BANK_DEPTH            : u16 = 2 , /// バンク指定のビット幅
+    param MAX_INSTRUCTION_LENGTH: u16 = 4 , /// 最大命令長
+    param DATA_WIDTH            : u16 = 8 , /// 1byteのビット数
+    param PFB_SIZE              : u16 = 16, /// プリフェッチバッファのバイト数
+) (
+    i_clk        : input  clock                                                             ,
+    i_rst        : input  reset                                                             ,
+    i_flush      : input  logic                                                             , /// プリフェッチデータの消去要求
+    i_new_addr   : input  logic<ADDR_DEPTH>                                                 , /// プリフェッチデータの消去後の読み出し開始アドレス
+    i_consume_len: input  logic<$clog2(MAX_INSTRUCTION_LENGTH + 1)>                         , /// 今サイクルで消費するバイト数(0~4)
+    o_addr       : output logic<ADDR_DEPTH>                                                 , /// プリフェッチデータの先頭バイトの読み出したアドレス
+    o_window     : output logic<DATA_WIDTH>                         [MAX_INSTRUCTION_LENGTH], /// プリフェッチデータの先頭4バイト
+    o_avail      : output logic<$clog2(PFB_SIZE + 1)>                                       , /// プリフェッチデータの有効バイト数
+    o_bank_re    : output logic                                                             , /// メモリリード要求(全バンク共通)
+    o_bank_addr  : output logic<(ADDR_DEPTH - BANK_DEPTH)>          [(1 << BANK_DEPTH)]     , /// 各バンク毎のメモリリードアドレス
+    i_bank_data  : input  logic<DATA_WIDTH>                         [(1 << BANK_DEPTH)]     , /// 各バンク毎のリードデータ
+) {
+    const PFB_INDEX_DEPTH: u16                               = $clog2(PFB_SIZE);
+    const PFB_DEPTH      : u16                               = $clog2(PFB_SIZE + 1);
+    const BANK_NUM       : u16                               = 1 << BANK_DEPTH;
+    var   fp             : logic<ADDR_DEPTH>                ; /// 次に読むアドレス
+    var   head_addr      : logic<ADDR_DEPTH>                ; /// 有効データ先頭(head)のアドレス
+    var   pfb            : logic<DATA_WIDTH>      [PFB_SIZE]; /// プリフェッチバッファ
+    var   head           : logic<PFB_INDEX_DEPTH>           ; /// プリフェッチバッファ 有効データ先頭位置
+    var   tail           : logic<PFB_INDEX_DEPTH>           ; /// プリフェッチバッファ 空き先頭位置
+    var   cnt            : logic<PFB_DEPTH>                 ; /// 予約分を含むバイト数(0〜PFB_SIZE)
+    var   inflight       : logic                            ; /// 読み出し中
+    var   wr_ptr         : logic<PFB_INDEX_DEPTH>           ; /// 読み出し中データの書き込み先
+    var   rd_ofs         : logic<BANK_DEPTH>                ; /// 読み出し中データの先頭バンク
+
+    // 要求条件: 予約込みで空きがバンク数(4バイト)以上 = 予約込みのバイト数が12バイト以下
+    let req: logic = !i_flush && cnt <= PFB_SIZE - BANK_NUM;
+
+    // メモリリード要求フラグ: 有効なサイクルのみ o_bank_addr を読む
+    assign o_bank_re = req;
+
+    // バンクアドレス: 先頭バンクより下のバンクは次の行を読む
+    always_comb {
+        for b in 0..BANK_NUM {
+            o_bank_addr[b] = fp[(ADDR_DEPTH - 1):BANK_DEPTH]
+                + (if b <: fp[(BANK_DEPTH - 1):0] ? 1 as (ADDR_DEPTH - BANK_DEPTH) : 0 as (ADDR_DEPTH - BANK_DEPTH));
+        }
+    }
+
+    // 到着データの並べ替えと書き込み位置
+    var arr_bank: logic<BANK_DEPTH>      [BANK_NUM];
+    var arr_idx : logic<PFB_INDEX_DEPTH> [BANK_NUM];
+    always_comb {
+        for k in 0..BANK_NUM {
+            arr_bank[k] = rd_ofs + k;
+            arr_idx[k]  = wr_ptr + k;
+        }
+    }
+
+    // フェッチステージへの出力
+    var win_idx: logic<PFB_INDEX_DEPTH> [MAX_INSTRUCTION_LENGTH];
+    always_comb {
+        for k in 0..MAX_INSTRUCTION_LENGTH {
+            win_idx[k]  = head + k;
+            o_window[k] = pfb[win_idx[k]];
+        }
+    }
+    let reserved: logic<PFB_DEPTH> = if inflight ? BANK_NUM as PFB_DEPTH : 0 as PFB_DEPTH;
+    assign o_avail = cnt - reserved;
+    assign o_addr  = head_addr;
+
+    always_ff {
+        if_reset {
+            fp        = 0;
+            head_addr = 0;
+            head      = 0;
+            tail      = 0;
+            cnt       = 0;
+            inflight  = 0;
+            wr_ptr    = 0;
+            rd_ofs    = 0;
+            for i in 0..PFB_SIZE {
+                pfb[i] = 0;
+            }
+        } else if i_flush {
+            fp        = i_new_addr;
+            head_addr = i_new_addr;
+            head      = 0;
+            tail      = 0;
+            cnt       = 0;
+            inflight  = 0; // 到着中のデータは捨てる
+        } else {
+            inflight = req;
+            if req {
+                fp     = fp + BANK_NUM;
+                tail   = tail + BANK_NUM;
+                wr_ptr = tail;
+                rd_ofs = fp[(BANK_DEPTH - 1):0];
+            }
+            if inflight {
+                for k in 0..BANK_NUM {
+                    pfb[arr_idx[k]] = i_bank_data[arr_bank[k]];
+                }
+            }
+            cnt       = cnt + (if req ? BANK_NUM : 0) - i_consume_len;
+            head      = head + i_consume_len;
+            head_addr = head_addr + i_consume_len;
+        }
+    }
+}
+
+/// レジスタファイル
+///
+/// 8ビットレジスタ8本。読み出しは非同期で、同サイクルの書き込み値をフォワーディングする。
+pub module RegisterFile (
+    i_clk  : input  clock         , /// クロック
+    i_rst  : input  reset         , /// リセット
+    i_init : input  logic  <9, 16>, /// リセット値(添字は Regs)
+    i_rs1i : input  Regs          , /// 読み出しレジスタ1番号
+    i_rs1hl: input  RegHiLo       , /// 読み出しレジスタ1 上位下位選択
+    o_rs1  : output logic  <16>   , /// 読み出しデータ1
+    i_rs2i : input  Regs          , /// 読み出しレジスタ2番号
+    i_rs2hl: input  RegHiLo       , /// 読み出しレジスタ2 上位下位選択
+    o_rs2  : output logic  <16>   , /// 読み出しデータ2
+    i_addri: input  Regs          ,
+    o_addr : output logic  <16>   ,
+    i_rd_we: input  logic         , /// 書き込み有効
+    i_rdi  : input  Regs          , /// 書き込みレジスタ番号
+    i_rdhl : input  RegHiLo       , /// 書き込みレジスタ 上位下位選択
+    i_rd   : input  logic  <16>   , /// 書き込みデータ
+) {
+    import RiscZ80Pkg::*;
+
+    var regs: logic<16> [9];
+
+    // リセット値を入力ポートから与えるため、if_reset(定数のみ可)ではなく
+    // i_rst を通常の条件として扱う(reset_type = sync_high が前提)
+    always_ff (i_clk) {
+        if i_rst {
+            for i in 0..9 {
+                regs[i] = i_init[i];
+            }
+        } else if i_rd_we {
+            regs[i_rdi] = i_rd;
+        }
+    }
+
+    always_comb {
+        o_rs1  = if i_rd_we && i_rdi == i_rs1i ? i_rd : if i_rs1i != Regs::NONE ? regs[i_rs1i] : 0;
+        o_rs2  = if i_rd_we && i_rdi == i_rs2i ? i_rd : if i_rs2i != Regs::NONE ? regs[i_rs2i] : 0;
+        o_addr = if i_rdi == i_addri ? i_rd : if i_addri != Regs::NONE ? regs[i_addri] : 0;
+    }
+}
+
+/// フラグ
+pub module Flag (
+    i_clk : input  clock   , /// クロック
+    i_rst : input  reset   , /// リセット
+    i_init: input  logic<8>, /// リセット値
+    i_we  : input  logic   , /// 書き込み有効
+    i_flag: input  logic<8>, /// 書き込みフラグ
+    i_re  : input  logic   , /// 読み出し有効
+    o_flag: output logic<8>, /// 読み出しフラグ
+) {
+    var flags: logic<8>;
+
+    // リセット値を入力ポートから与えるため、if_reset(定数のみ可)ではなく
+    // i_rst を通常の条件として扱う(reset_type = sync_high が前提)
+    always_ff (i_clk) {
+        if i_rst {
+            flags = i_init;
+        } else if i_we {
+            flags = i_flag;
+        }
+    }
+
+    assign o_flag = if i_re ? flags : 0;
+}
+
+// ==================================================================
+// テスト
+// ==================================================================
+package TBEnv {
+    // バイトアドレス → バンク番号
+    // 例: mem_bank(16'h0022)
+    // 注: 引数は定数で記載すること
+    function mem_bank (
+        addr: input logic<16>,
+    ) -> logic<2> {
+        return addr[1:0];
+    }
+
+    // バイトアドレス → バンク内のワード番号
+    // 例: mem_word(16'h0022)
+    // 注: 引数は定数で記載すること
+    function mem_word (
+        addr: input logic<16>,
+    ) -> logic<4> {
+        return addr[5:2];
+    }
+}
+
+/// BSRAM 1バンクの動作モデル（同期読み出し、mem[a] = 0x10 + a）
+module SimBank #(
+    param BANK: u32 = 0,
+) (
+    i_clk : input  clock    ,
+    i_re  : input  logic    ,
+    i_addr: input  logic<14>,
+    o_data: output logic<8> ,
+) {
+    always_ff {
+        if i_re {
+            o_data = 8'h10 + i_addr * 4 + BANK;
+        }
+    }
+}
+
+#[test(test_prefetch_unit)]
+module test_prefetch_unit {
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    var flush      : logic        ;
+    var new_pc     : logic<16>    ;
+    var consume_len: logic<3>     ;
+    var addr       : logic<16>    ;
+    var window     : logic<8>  [4];
+    var avail      : logic<5>     ;
+    var bank_re    : logic        ;
+    var bank_addr  : logic<14> [4];
+    var bank_data  : logic<8>  [4];
+
+    inst dut: PrefetchUnit (
+        i_clk        : clk        ,
+        i_rst        : rst        ,
+        i_flush      : flush      ,
+        i_new_addr   : new_pc     ,
+        i_consume_len: consume_len,
+        o_addr       : addr       ,
+        o_window     : window     ,
+        o_avail      : avail      ,
+        o_bank_re    : bank_re    ,
+        o_bank_addr  : bank_addr  ,
+        i_bank_data  : bank_data  ,
+    );
+
+    for b in 0..4 :g_bank {
+        inst u_bank: SimBank #(
+            BANK: b,
+        ) (
+            i_clk : clk         ,
+            i_re  : bank_re     ,
+            i_addr: bank_addr[b],
+            o_data: bank_data[b],
+        );
+    }
+
+    initial {
+        flush       = 0;
+        new_pc      = 0;
+        consume_len = 0;
+        rst.assert();
+
+        // 0x0002 へ flush
+        flush  = 1;
+        new_pc = 16'h0002;
+        clk.next();
+        flush = 0;
+
+        // 1回目の要求（fp = 0x0002）
+        $assert(bank_re == 1);
+        $assert(avail == 0, "avail=%0d", avail);
+        $assert(bank_addr[0] == 1 && bank_addr[1] == 1 && bank_addr[2] == 0 && bank_addr[3] == 0);
+        $assert(addr == 16'h0002, "addr=%h", addr);
+        clk.next();
+
+        // 1回目のデータ到着待ち、2回目の要求（fp = 0x0006）
+        $assert(bank_re == 1);
+        $assert(avail == 0, "avail=%0d", avail);
+        $assert(bank_addr[0] == 2 && bank_addr[1] == 2 && bank_addr[2] == 1 && bank_addr[3] == 1);
+        $assert(addr == 16'h0002, "addr=%h", addr);
+        clk.next();
+
+        // 3回目の要求（fp = 0x000A, cnt = 8）
+        $assert(bank_re == 1);
+        $assert(avail == 4, "avail=%0d", avail);
+        for k in 0..4 {
+            $assert(window[k] == 8'h12 + k, "window[%0d]=%h", k, window[k]);
+        }
+        $assert(bank_addr[0] == 3 && bank_addr[1] == 3 && bank_addr[2] == 2 && bank_addr[3] == 2);
+        $assert(addr == 16'h0002, "addr=%h", addr);
+        clk.next();
+
+        // cnt = 12 でも要求する（fp = 0x000E）
+        $assert(bank_re == 1);
+        $assert(avail == 8, "avail=%0d", avail);
+        $assert(bank_addr[0] == 4 && bank_addr[1] == 4 && bank_addr[2] == 3 && bank_addr[3] == 3);
+        $assert(addr == 16'h0002, "addr=%h", addr);
+        clk.next();
+
+        // 満杯(cnt = 16)で要求なし（fp = 0x0012）。1バイト消費
+        $assert(bank_re == 0);
+        $assert(avail == 12, "avail=%0d", avail);
+        $assert(addr == 16'h0002, "addr=%h", addr);
+        for k in 0..4 {
+            $assert(window[k] == 8'h12 + k, "window[%0d]=%h", k, window[k]);
+        }
+        $assert(bank_addr[0] == 5 && bank_addr[1] == 5 && bank_addr[2] == 4 && bank_addr[3] == 4);
+        consume_len = 1;
+        clk.next();
+
+        // cnt = 15 で要求なし。3バイト消費
+        $assert(bank_re == 0);
+        $assert(avail == 15, "avail=%0d", avail);
+        $assert(addr == 16'h0003, "addr=%h", addr);
+        for k in 0..4 {
+            $assert(window[k] == 8'h13 + k, "window[%0d]=%h", k, window[k]);
+        }
+        consume_len = 3;
+        clk.next();
+
+        // cnt = 12 になり、5回目の要求
+        consume_len = 0;
+        $assert(bank_re == 1);
+        $assert(avail == 12, "avail=%0d", avail);
+        $assert(addr == 16'h0006, "addr=%h", addr);
+        for k in 0..4 {
+            $assert(window[k] == 8'h16 + k, "window[%0d]=%h", k, window[k]);
+        }
+        $assert(bank_addr[0] == 5 && bank_addr[1] == 5 && bank_addr[2] == 4 && bank_addr[3] == 4);
+        clk.next();
+
+        // 予約分を引いて avail = 12（fp = 0x0016）
+        $assert(bank_re == 0);
+        $assert(avail == 12, "avail=%0d", avail);
+        $assert(addr == 16'h0006, "addr=%h", addr);
+        for k in 0..4 {
+            $assert(window[k] == 8'h16 + k, "window[%0d]=%h", k, window[k]);
+        }
+        $assert(bank_addr[0] == 6 && bank_addr[1] == 6 && bank_addr[2] == 5 && bank_addr[3] == 5);
+        clk.next();
+
+        // 5回目のデータ到着でバッファ全体が有効（cnt = 16）
+        $assert(bank_re == 0);
+        $assert(avail == 16, "avail=%0d", avail);
+        $assert(addr == 16'h0006, "addr=%h", addr);
+
+        $finish();
+    }
+}
+
+#[test(fibonacci_tb)]
+module fibonacci_tb {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const PROG_LEN: u32                 = 29;
+    const PROG    : logic<8> [PROG_LEN] = '{
+        8'hDD, 8'h21, 8'h20, 8'h00, // LD  IX, 0020h
+        8'h3E, 8'h01, // LD  A, 1
+        8'hDD, 8'h77, 8'h00, // LD  (IX+0), A
+        8'hDD, 8'h77, 8'h01, // LD  (IX+1), A
+        8'h5F, // LD  E, A
+        8'h06, 8'h03, // LD  B, 3
+        8'h7B, // loop: LD  A, E
+        8'hDD, 8'h86, 8'h00, // ADD  A, (IX+0)
+        8'hDD, 8'h77, 8'h02, // LD   (IX+2), A
+        8'h5F, // LD  E, A
+        8'hDD, 8'h23, // INC  IX
+        8'h05, // DEC B
+        8'h20, 8'hf3, // JR  NZ, loop
+        8'h76, // HALT
+    };
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        mem_init = 0;
+        for i in 0..PROG_LEN {
+            mem_init[i] = PROG[i];
+        }
+        reg_init = 0;
+        rst.assert();
+
+        clk.next(
+            50,
+        );
+        /*
+        $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h02);
+        $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h02);
+        $assert(dut.regfile.regs[Regs::DE][7:0] == 8'h02);
+        $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0021);
+        */
+        $assert(
+            dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h01,
+            "addr 0x20 != 0x01",
+        );
+        $assert(
+            dut.g_mem_bank[TBEnv::mem_bank(7'h21)].mem_bank.mem[TBEnv::mem_word(7'h21)] == 8'h01,
+            "addr 0x21 != 0x01",
+        );
+        $assert(
+            dut.g_mem_bank[TBEnv::mem_bank(7'h22)].mem_bank.mem[TBEnv::mem_word(7'h22)] == 8'h02,
+            "addr 0x22 != 0x02",
+        );
+        $assert(
+            dut.g_mem_bank[TBEnv::mem_bank(7'h23)].mem_bank.mem[TBEnv::mem_word(7'h23)] == 8'h03,
+            "addr 0x23 != 0x03",
+        );
+        $assert(
+            dut.g_mem_bank[TBEnv::mem_bank(7'h24)].mem_bank.mem[TBEnv::mem_word(7'h24)] == 8'h05,
+            "addr 0x24 != 0x05",
+        );
+        clk.next(2);
+        $finish();
+    }
+}
+
+#[test(tb_00)]
+module tb_00 {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 1; // パターン数
+    const MAX_LEN: u32 = 2; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [MAX_LEN] = '{8'h00, 8'h76}; // NOP / HALT
+    const PROG_LEN: u32                = 2;
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        // パターンごとのメモリ・レジスタ初期値
+        mem_init = 0;
+        for i in 0..PROG_LEN {
+            mem_init[i] = PROG[i];
+        }
+        reg_init           = 0;
+        reg_init[Regs::BC] = 16'h1234;
+        reg_init[Regs::DE] = 16'h5678;
+        reg_init[Regs::HL] = 16'h9ABC;
+        reg_init[Regs::AF] = 16'hDEF0;
+        reg_init[Regs::IX] = 16'h1324;
+        reg_init[Regs::IY] = 16'h5768;
+        reg_init[Regs::SP] = 16'h9BAC;
+        reg_init[Regs::IR] = 16'hDFE0;
+
+        rst.assert();
+
+        clk.next(10);
+        $assert(dut.regfile.regs[Regs::BC][15:0] == 16'h1234, "NOP");
+        $assert(dut.regfile.regs[Regs::DE][15:0] == 16'h5678, "NOP");
+        $assert(dut.regfile.regs[Regs::HL][15:0] == 16'h9ABC, "NOP");
+        $assert(dut.regfile.regs[Regs::AF][15:0] == 16'hDEF0, "NOP");
+        $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h1324, "NOP");
+        $assert(dut.regfile.regs[Regs::IY][15:0] == 16'h5768, "NOP");
+        $assert(dut.regfile.regs[Regs::SP][15:0] == 16'h9BAC, "NOP");
+        $assert(dut.regfile.regs[Regs::IR][15:0] == 16'hDFE0, "NOP");
+        $finish();
+    }
+}
+
+#[test(tb_05)]
+module tb_05 {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 5; // パターン数
+    const MAX_LEN: u32 = 2; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // INC IX / HALT
+    const PROG    : logic<8> [MAX_LEN] = '{8'h05, 8'h76};
+    const PROG_LEN: u32                = 2;
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN {
+                mem_init[i] = PROG[i];
+            }
+            case p {
+                0: {
+                    reg_init[Regs::BC][15:8] = 8'h00;
+                }
+                1: {
+                    reg_init[Regs::BC][15:8] = 8'h01;
+                }
+                2: {
+                    reg_init[Regs::BC][15:8] = 8'h80;
+                }
+                3: {
+                    reg_init[Regs::BC][15:8] = 8'h81;
+                }
+                4: {
+                    reg_init[Regs::BC][15:8] = 8'hFF;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 16'hFF, "DEC  B : B != $FF");
+                    $assert(dut.flag.flags[6] == 0, "DEC  B : flag.z != 0");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 16'h00, "DEC  B : B != $00");
+                    $assert(dut.flag.flags[6] == 1, "DEC  B : flag.z != 1");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h7F, "DEC  B : B != $7F");
+                    $assert(dut.flag.flags[6] == 0, "DEC  B : flag.z != 0");
+                }
+                3: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h80, "DEC  B : B != $80");
+                    $assert(dut.flag.flags[6] == 0, "DEC  B : flag.z != 0");
+                }
+                4: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hFE, "DEC  B : B != $FE");
+                    $assert(dut.flag.flags[6] == 0, "DEC  B : flag.z != 0");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_06_n)]
+module tb_06_n {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 3; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'h06, 8'h00, 8'h76}, // LD B,$00 / HALT
+        '{8'h06, 8'hff, 8'h76}, // LD B,$ff / HALT
+        '{8'h06, 8'h54, 8'h76}, // LD B,$54 / HALT
+    };
+    const PROG_LEN: u32      [N]          = '{3, 3, 3};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            reg_init = 0;
+            case p {
+                0: reg_init[Regs::BC] = 16'hFF00;
+                1: reg_init[Regs::BC] = 16'h0000;
+                2: reg_init[Regs::BC] = 16'hAB00;
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h00, "LD  B, $00");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hff, "LD  B, $FF");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h54, "LD  B, $54");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_20_e)]
+module tb_20_e {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 1; // パターン数
+    const MAX_LEN: u32 = 7; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // INC IX / HALT
+    const PROG    : logic<8> [MAX_LEN] = '{8'h20, 8'h02, 8'h76, 8'h76, 8'h20, 8'hfd, 8'h76};
+    const PROG_LEN: u32                = 7;
+
+    var mem_init : logic<MEM_SIZE, 8>;
+    var reg_init : logic<9, 16>      ;
+    var flag_init: logic<8>          ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk      ,
+        rst          : rst      ,
+        i_load_we    : 0        ,
+        i_load_addr  : 0        ,
+        i_load_data  : 0        ,
+        i_reg_init   : reg_init ,
+        i_flag_init  : flag_init,
+        i_mem_init_en: 1        ,
+        i_mem_init   : mem_init ,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init  = 0;
+            reg_init  = 0;
+            flag_init = 0;
+            for i in 0..PROG_LEN {
+                mem_init[i] = PROG[i];
+            }
+            case p {
+                0: {
+                    flag_init = 8'h40;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(25);
+                    $assert(dut.sig_wb.pc == 16'h0004, "JR NZ, e : PC != $0004");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_3e_n)]
+module tb_3e_n {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 3; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'h3e, 8'h00, 8'h76}, // LD A,$00 / HALT
+        '{8'h3e, 8'hff, 8'h76}, // LD A,$ff / HALT
+        '{8'h3e, 8'h54, 8'h76}, // LD A,$54 / HALT
+    };
+    const PROG_LEN: u32      [N]          = '{3, 3, 3};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            reg_init = 0;
+            case p {
+                0: reg_init[Regs::AF] = 16'hFF00;
+                1: reg_init[Regs::AF] = 16'h0000;
+                2: reg_init[Regs::AF] = 16'hAB00;
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h00, "LD  A, $00");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'hff, "LD  A, $FF");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h54, "LD  A, $54");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_47)]
+module tb_47 {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 2; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [MAX_LEN] = '{8'h47, 8'h76}; // LD B,A / HALT
+    const PROG_LEN: u32                = 2;
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            for i in 0..PROG_LEN {
+                mem_init[i] = PROG[i];
+            }
+            reg_init = 0;
+            case p {
+                0: {
+                    reg_init[Regs::AF] = 16'h0000;
+                    reg_init[Regs::BC] = 16'hFF00;
+                }
+                1: {
+                    reg_init[Regs::AF] = 16'hFF00;
+                    reg_init[Regs::BC] = 16'h0000;
+                }
+                2: {
+                    reg_init[Regs::AF] = 16'hAB00;
+                    reg_init[Regs::BC] = 16'h5400;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h00, "LD  B, A");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hff, "LD  B, A");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hab, "LD  B, A");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_5f)]
+module tb_5f {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 2; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [MAX_LEN] = '{8'h5f, 8'h76}; // LD  E,A / HALT
+    const PROG_LEN: u32                = 2;
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            for i in 0..PROG_LEN {
+                mem_init[i] = PROG[i];
+            }
+            reg_init = 0;
+            case p {
+                0: {
+                    reg_init[Regs::AF] = 16'h0000;
+                    reg_init[Regs::DE] = 16'h00FF;
+                }
+                1: {
+                    reg_init[Regs::AF] = 16'hFF00;
+                    reg_init[Regs::DE] = 16'h0000;
+                }
+                2: {
+                    reg_init[Regs::AF] = 16'hAB00;
+                    reg_init[Regs::DE] = 16'h0054;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::DE][7:0] == 8'h00, "LD  E, A");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::DE][7:0] == 8'hff, "LD  E, A");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::DE][7:0] == 8'hab, "LD  E, A");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_7b)]
+module tb_7b {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 2; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [MAX_LEN] = '{8'h7b, 8'h76}; // LD  A, E / HALT
+    const PROG_LEN: u32                = 2;
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            for i in 0..PROG_LEN {
+                mem_init[i] = PROG[i];
+            }
+            reg_init = 0;
+            case p {
+                0: {
+                    reg_init[Regs::DE] = 16'h0000;
+                    reg_init[Regs::AF] = 16'hFF00;
+                }
+                1: {
+                    reg_init[Regs::DE] = 16'h00FF;
+                    reg_init[Regs::AF] = 16'h0000;
+                }
+                2: {
+                    reg_init[Regs::DE] = 16'h00AB;
+                    reg_init[Regs::AF] = 16'h5400;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h00, "LD  A, E");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'hff, "LD  A, E");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'hab, "LD  A, E");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_dd_21_n)]
+module tb_dd_21_n {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 5; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'hdd, 8'h21, 8'h00, 8'h00, 8'h76}, // LD IX, $0000 / HALT
+        '{8'hdd, 8'h21, 8'hff, 8'hff, 8'h76}, // LD IX, $ffff / HALT
+        '{8'hdd, 8'h21, 8'h55, 8'haa, 8'h76}, // LD IX, $55aa / HALT
+    };
+    const PROG_LEN: u32      [N]          = '{5, 5, 5};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            reg_init = 0;
+            case p {
+                0: reg_init[Regs::IX] = 16'hFFFF;
+                1: reg_init[Regs::IX] = 16'h0000;
+                2: reg_init[Regs::IX] = 16'h0000;
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "LD  IX, $0000");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'hffff, "LD  IX, $FFFF");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'haa55, "LD  IX, $AA55");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_dd_23)]
+module tb_dd_23 {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 5; // パターン数
+    const MAX_LEN: u32 = 3; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // INC IX / HALT
+    const PROG    : logic<8> [MAX_LEN] = '{8'hdd, 8'h23, 8'h76};
+    const PROG_LEN: u32                = 3;
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN {
+                mem_init[i] = PROG[i];
+            }
+            case p {
+                0: {
+                    reg_init[Regs::IX] = 16'h0000;
+                }
+                1: {
+                    reg_init[Regs::IX] = 16'h12FF;
+                }
+                2: {
+                    reg_init[Regs::IX] = 16'h7FFF;
+                }
+                3: {
+                    reg_init[Regs::IX] = 16'h8000;
+                }
+                4: {
+                    reg_init[Regs::IX] = 16'hFFFF;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0001, "INC  IX");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h1300, "INC  IX");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h8000, "INC  IX");
+                }
+                3: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h8001, "INC  IX");
+                }
+                4: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "INC  IX");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_dd_46_d)]
+module tb_dd_46_d {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 5; // パターン数
+    const MAX_LEN: u32 = 4; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'hdd, 8'h46, 8'he0, 8'h76}, // LD B, (IX-32) / HALT
+        '{8'hdd, 8'h46, 8'hff, 8'h76}, // LD B, (IX-1) / HALT
+        '{8'hdd, 8'h46, 8'h00, 8'h76}, // LD B, (IX+0) / HALT
+        '{8'hdd, 8'h46, 8'h01, 8'h76}, // LD B, (IX+1) / HALT
+        '{8'hdd, 8'h46, 8'h31, 8'h76}, // LD B, (IX+31) / HALT
+    };
+    const PROG_LEN: u32      [N]          = '{4, 4, 4, 4, 4};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                0: {
+                    mem_init[7'h20]    = 8'h11;
+                    reg_init[Regs::IX] = 16'h0000;
+                    reg_init[Regs::BC] = 16'h0000;
+                }
+                1: {
+                    mem_init[7'h3f]    = 8'h22;
+                    reg_init[Regs::IX] = 16'h0000;
+                    reg_init[Regs::BC] = 16'h0000;
+                }
+                2: {
+                    reg_init[Regs::IX] = 16'h0000;
+                    reg_init[Regs::BC] = 16'h0000;
+                }
+                3: {
+                    reg_init[Regs::IX] = 16'h0000;
+                    reg_init[Regs::BC] = 16'h0000;
+                }
+                4: {
+                    mem_init[7'h31]    = 8'h33;
+                    reg_init[Regs::IX] = 16'h0000;
+                    reg_init[Regs::BC] = 16'h0000;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "LD  B, (IX-32)");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h11, "LD  B, (IX-32)");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "LD  B, (IX-1)");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h22, "LD  B, (IX-1)");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "LD  B, (IX+0)");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hdd, "LD  B, (IX+0)");
+                }
+                3: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "LD  B, (IX+1)");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h46, "LD  B, (IX+1)");
+                }
+                4: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::IX][15:0] == 16'h0000, "LD  B, (IX+31)");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h33, "LD  B, (IX+31)");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_dd_77_d)]
+module tb_dd_77_d {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 5; // パターン数
+    const MAX_LEN: u32 = 4; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'hdd, 8'h77, 8'he0, 8'h76}, // LD (IX-32),A / HALT
+        '{8'hdd, 8'h77, 8'hff, 8'h76}, // LD (IX-1),A / HALT
+        '{8'hdd, 8'h77, 8'h00, 8'h76}, // LD (IX+0),A / HALT
+        '{8'hdd, 8'h77, 8'h01, 8'h76}, // LD (IX+1),A / HALT
+        '{8'hdd, 8'h77, 8'h1f, 8'h76}, // LD (IX+31),A / HALT
+    };
+    const PROG_LEN: u32      [N]          = '{4, 4, 4, 4, 4};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                0: {
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h1100;
+                }
+                1: {
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h2200;
+                }
+                2: {
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h03300;
+                }
+                3: {
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h4400;
+                }
+                4: {
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h5500;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h10)].mem_bank.mem[TBEnv::mem_word(7'h10)] == 8'h11,
+                        "LD  (IX-32), A",
+                    );
+                }
+                1: {
+                    clk.next(10);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h2f)].mem_bank.mem[TBEnv::mem_word(7'h2f)] == 8'h22,
+                        "LD  (IX-1), A",
+                    );
+                }
+                2: {
+                    clk.next(10);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h30)].mem_bank.mem[TBEnv::mem_word(7'h30)] == 8'h33,
+                        "LD  (IX+0), A",
+                    );
+                }
+                3: {
+                    clk.next(10);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h31)].mem_bank.mem[TBEnv::mem_word(7'h31)] == 8'h44,
+                        "LD  (IX+1), A",
+                    );
+                }
+                4: {
+                    clk.next(10);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h0f)].mem_bank.mem[TBEnv::mem_word(7'h0f)] == 8'h55,
+                        "LD  (IX+31), A",
+                    );
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_dd_86_d)]
+module tb_dd_86_d {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 5; // パターン数
+    const MAX_LEN: u32 = 4; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'hdd, 8'h86, 8'he0, 8'h76}, // ADD A, (IX-32) / HALT
+        '{8'hdd, 8'h86, 8'hff, 8'h76}, // ADD A, (IX-1) / HALT
+        '{8'hdd, 8'h86, 8'h00, 8'h76}, // ADD A, (IX+0) / HALT
+        '{8'hdd, 8'h86, 8'h01, 8'h76}, // ADD A, (IX+1) / HALT
+        '{8'hdd, 8'h86, 8'h1f, 8'h76}, // ADD A, (IX+31) / HALT
+    };
+    const PROG_LEN: u32      [N]          = '{4, 4, 4, 4, 4};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            // パターンごとのメモリ・レジスタ初期値
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                0: {
+                    mem_init[7'h10]    = 8'h11;
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h5500;
+                }
+                1: {
+                    mem_init[7'h2f]    = 8'h22;
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h5500;
+                }
+                2: {
+                    mem_init[7'h30]    = 8'h33;
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h5500;
+                }
+                3: {
+                    mem_init[7'h31]    = 8'h44;
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h5500;
+                }
+                4: {
+                    mem_init[7'h0f]    = 8'h55;
+                    reg_init[Regs::IX] = 16'h0030;
+                    reg_init[Regs::AF] = 16'h5500;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h66, "ADD  A, (IX-32)");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h77, "ADD  A, (IX-1)");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h88, "ADD  A, (IX+0)");
+                }
+                3: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h99, "ADD  A, (IX+1)");
+                }
+                4: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'hAA, "ADD  A, (IX+31)");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_mw_to_e)]
+module tb_forward_mw_to_e {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 7; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  A, n / ADD A, (IX+0) / HALT
+    // LD  A, n / LD B, A / HALT
+    // LD  (IX+0), A / LD  B, (IX+0) / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'h3e, 8'h55, 8'hdd, 8'h86, 8'h00, 8'h76, 8'h00}, '{8'h3e, 8'h55, 8'h47, 8'h76, 8'h00, 8'h00, 8'h00},
+        '{8'hdd, 8'h77, 8'h00, 8'hdd, 8'h46, 8'h00, 8'h76}
+    };
+    const PROG_LEN: u32      [N]          = '{6, 4, 7};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                2: {
+                    reg_init[Regs::IX]       = 16'h0020;
+                    reg_init[Regs::AF][15:8] = 8'h55;
+                }
+            }
+
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward MW::result to E::rs1");
+                }
+                1: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward MW::result to E::rs2");
+                }
+                2: {
+                    clk.next(10);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward MW::mem to E::mem");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_wb_to_e)]
+module tb_forward_wb_to_e {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 2; // パターン数
+    const MAX_LEN: u32 = 7; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  A, n / NOP / ADD A, (IX+0) / HALT
+    // LD  A, n / NOP / LD B, A / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'h3e, 8'h55, 8'h00, 8'hdd, 8'h86, 8'h00, 8'h76}, '{8'h3e, 8'h55, 8'h00, 8'h47, 8'h76, 8'h00, 8'h00},
+    };
+    const PROG_LEN: u32      [N]          = '{7, 5};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(11);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward WB::result to E::rs1");
+                }
+                1: {
+                    clk.next(11);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward WB::result to E::rs2");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_wb_to_mr)]
+module tb_forward_wb_to_mr {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 2; // パターン数
+    const MAX_LEN: u32 = 8; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  A, n / NOP * 2 / ADD A, (IX+0) / HALT
+    // LD  A, n / NOP * 2 / LD B, A / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'h3e, 8'h55, 8'h00, 8'h00, 8'hdd, 8'h86, 8'h00, 8'h76},
+        '{8'h3e, 8'h55, 8'h00, 8'h00, 8'h47, 8'h76, 8'h00, 8'h00},
+    };
+    const PROG_LEN: u32      [N]          = '{8, 6};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(12);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward WB::result to MR::rs1");
+                }
+                1: {
+                    clk.next(12);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward WB::result to MR::rs2");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_wb_to_ma)]
+module tb_forward_wb_to_ma {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 3; // パターン数
+    const MAX_LEN: u32 = 11; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  A, n / NOP * 3 / ADD A, (IX+0) / HALT
+    // LD  A, n / NOP * 3 / LD B, A / HALT
+    // LD  IX, nn / NOP * 3 / LD (IX+0), A / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'h3e, 8'h55, 8'h00, 8'h00, 8'h00, 8'hdd, 8'h86, 8'h00, 8'h76, 8'h00, 8'h00},
+        '{8'h3e, 8'h55, 8'h00, 8'h00, 8'h00, 8'h47, 8'h76, 8'h00, 8'h00, 8'h00, 8'h00},
+        '{8'hdd, 8'h21, 8'h20, 8'h00, 8'h00, 8'h00, 8'h00, 8'hdd, 8'h77, 8'h00, 8'h76},
+    };
+    const PROG_LEN: u32      [N]          = '{9, 7, 11};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                2: {
+                    reg_init[Regs::AF][15:8] = 8'h55;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(13);
+                    $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward WB::result to MA::rs1");
+                }
+                1: {
+                    clk.next(13);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward WB::result to MA::rs2");
+                }
+                2: {
+                    clk.next(13);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h55,
+                        "forward WB::result to MA::addr",
+                    );
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_mw_to_ma)]
+module tb_forward_mw_to_ma {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 1; // パターン数
+    const MAX_LEN: u32 = 10; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  IX, nn / NOP * 2 / LD (IX+0), A / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{'{8'hdd, 8'h21, 8'h20, 8'h00, 8'h00, 8'h00, 8'hdd, 8'h77, 8'h00, 8'h76},};
+    const PROG_LEN: u32      [N]          = '{10};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                0: {
+                    reg_init[Regs::AF][15:8] = 8'h55;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(13);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h55,
+                        "forward addr from MW to MA.",
+                    );
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_stall_ma)]
+module tb_stall_ma {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 4; // パターン数
+    const MAX_LEN: u32 = 9; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  IX, $0000 / LD B, (IX+0) / HALT
+    // LD  IX, $0020 / LD (IX+0), A / HALT
+    // LD  IX, $0000 / NOP / LD B, (IX+0) / HALT
+    // LD  IX, $0020 / NOP / LD (IX+0), A / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'hdd, 8'h21, 8'h00, 8'h00, 8'hdd, 8'h46, 8'h00, 8'h76, 8'h00},
+        '{8'hdd, 8'h21, 8'h20, 8'h00, 8'hdd, 8'h77, 8'h00, 8'h76, 8'h00},
+        '{8'hdd, 8'h21, 8'h00, 8'h00, 8'h00, 8'hdd, 8'h46, 8'h00, 8'h76},
+        '{8'hdd, 8'h21, 8'h20, 8'h00, 8'h00, 8'hdd, 8'h77, 8'h00, 8'h76},
+    };
+    const PROG_LEN: u32      [N]          = '{8, 8, 9, 9};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                1: {
+                    reg_init[Regs::AF][15:8] = 8'h55;
+                }
+                3: {
+                    reg_init[Regs::AF][15:8] = 8'h55;
+                }
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(13);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hdd, "Stall MA (MA::rs2 and MR::rs1)");
+                }
+                1: {
+                    clk.next(13);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h55,
+                        "Stall MA (MA::rs1 and MR::rs1)",
+                    );
+                }
+                2: {
+                    clk.next(13);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hdd, "Stall MA (MA::rs2 and MR::rs1)");
+                }
+                3: {
+                    clk.next(13);
+                    $assert(
+                        dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h55,
+                        "Stall MA (MA::rs1 and MR::rs1)",
+                    );
+                }
+            }
+        }
+        $finish();
+    }
+}
