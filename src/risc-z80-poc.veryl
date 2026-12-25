@@ -1111,6 +1111,7 @@ module mux4 #(
 pub module PipeReg #(
     param T   : type = logic, /// 保持するデータの型
     param INIT: T    = 0    , /// リセット値(全フィールド0 = NOP)
+    param BYPASS: logic = 0,
 ) (
     i_clk  : input  clock, /// クロック
     i_rst  : input  reset, /// リセット
@@ -1119,13 +1120,17 @@ pub module PipeReg #(
     i_d    : input  T    , /// 前段からの入力
     o_q    : output T    , /// 次段への出力
 ) {
-    always_ff {
-        if_reset {
-            o_q = INIT;
-        } else if i_flush {
-            o_q = INIT;
-        } else if !i_stall {
-            o_q = i_d;
+    if BYPASS: bypass {
+        assign o_q = i_d;
+    } else {
+        always_ff {
+            if_reset {
+                o_q = INIT;
+            } else if i_flush {
+                o_q = INIT;
+            } else if !i_stall {
+                o_q = i_d;
+            }
         }
     }
 }
