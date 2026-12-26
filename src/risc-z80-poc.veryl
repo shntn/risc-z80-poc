@@ -75,6 +75,13 @@ pub package RiscZ80Pkg {
         DUMMY = 3,
     }
 
+    enum ForwardSrcMW: logic<2> {
+        D = 0,
+        WB = 1,
+        DUMMY2 = 2,
+        DUMMY3 = 3,
+    }
+
     struct StageFlags {
         f : logic, //
         d : logic,
@@ -156,6 +163,8 @@ pub package RiscZ80Pkg {
         forward_flag_e : ForwardSrcE ,
         forward_mem_e  : ForwardSrcE ,
         forward_tmp_e  : ForwardSrcE ,
+        forward_rs1_mw : ForwardSrcMW,
+        forward_mem_mw : ForwardSrcMW,
         stall          : StageVec    ,
         flush          : StageVec    ,
     }
@@ -214,10 +223,10 @@ module risc_z80_poc (
     // Execute stage (E)
     var sig_e: PipeSignals    ;
     var pc_e : logic      <16>;
+    var addr_e: logic <16>;
+    var data_e: logic <8>;
     // Memory Write stage (MW)
     var sig_mw : PipeSignals    ;
-    var addr_mw: logic      <16>;
-    var data_mw: logic      <8> ;
     // Write Back stage (WB)
     var sig_wb    : PipeSignals    ;
     var rd_we_wb  : logic          ;
@@ -257,14 +266,14 @@ module risc_z80_poc (
             req_addr_mem[i] = 0;
             req_wd_mem[i]   = 0;
         }
-        if sig_ma.ctrl.mem_re {
-            req_re_mem[addr_ma[1:0]]   = 1;
-            req_addr_mem[addr_ma[1:0]] = addr_ma[15:2];
+        if sig_e.ctrl.mem_re {
+            req_re_mem[addr_e[1:0]]   = 1;
+            req_addr_mem[addr_e[1:0]] = addr_e[15:2];
         }
-        if sig_mw.ctrl.mem_we {
-            req_we_mem[addr_mw[1:0]]   = 1;
-            req_addr_mem[addr_mw[1:0]] = addr_mw[15:2];
-            req_wd_mem[addr_mw[1:0]]   = data_mw;
+        if sig_e.ctrl.mem_we {
+            req_we_mem[addr_e[1:0]]   = 1;
+            req_addr_mem[addr_e[1:0]] = addr_e[15:2];
+            req_wd_mem[addr_e[1:0]]   = data_e;
         }
     }
 
@@ -635,6 +644,18 @@ module risc_z80_poc (
 
     assign pc_e = sig_e.pc + sig_e.dec.imm;
 
+    always_comb {
+        addr_e = 0;
+        data_e = 0;
+        if sig_e.ctrl.mem_re {
+            addr_e = sig_e.addr;
+        }
+        if sig_e.ctrl.mem_we {
+            addr_e = sig_e.addr;
+            data_e = alu_result_e;
+        }
+    }
+
     // ====================================================
     // Execute -> Memory Write
     var next_sig_mw: PipeSignals;
@@ -658,13 +679,50 @@ module risc_z80_poc (
 
     // ====================================================
     // Memory Write stage (MW)
+    var result_mw: logic <16>;
+    var hazard_rs1_mw: logic <16>;
+    var hazard_mem_mw: logic <16>;
+    var data_mw: logic      <8> ;
+
+    // ハザード: rs1
+    inst mux_hazard_rs1_mw: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_rs1_mw,
+        i_d0 : sig_mw.rs1          ,
+        i_d1 : sig_wb.result       ,
+        i_d2 : 0                   ,
+        i_d3 : 0                   ,
+        o_y  : hazard_rs1_mw       ,
+    );
 
     always_comb {
-        addr_mw = 0;
         data_mw = 0;
-        if sig_mw.ctrl.mem_we {
-            addr_mw = sig_mw.addr;
-            data_mw = sig_mw.result[7:0];
+        if sig_mw.ctrl.mem_re {
+            data_mw[7:0] = resp_rd_mem[sig_mw.addr[1:0]];
+        }
+    }
+
+    // ハザード: mem
+    inst mux_hazard_mem_mw: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: sig_h.forward_mem_mw,
+        i_d0 : data_mw             ,
+        i_d1 : sig_wb.result       ,
+        i_d2 : 0                   ,
+        i_d3 : 0                   ,
+        o_y  : hazard_mem_mw       ,
+    );
+
+    always_comb {
+        result_mw = sig_mw.result;
+        if sig_mw.ctrl.mem_re {
+            if sig_mw.ctrl.rs1we {
+                result_mw = merge_by_hilo(hazard_mem_mw, hazard_rs1_mw, sig_mw.dec.rs1hl, 0);
+            } else if sig_mw.ctrl.tmp_we {
+                result_mw = hazard_mem_mw;
+            }
         }
     }
 
@@ -674,6 +732,7 @@ module risc_z80_poc (
 
     always_comb {
         next_sig_wb = sig_mw;
+        next_sig_wb.result = result_mw;
     }
 
     inst pr_wb: PipeReg #(
@@ -741,6 +800,9 @@ module risc_z80_poc (
         if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.rs1i {
             sig_h.forward_rs1_e = ForwardSrcE::WB;
         }
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_mw.dec.rs1i {
+            sig_h.forward_rs1_mw = ForwardSrcMW::WB;
+        }
         if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.rs2i {
             sig_h.forward_rs2_e = ForwardSrcE::WB;
         }
@@ -756,9 +818,15 @@ module risc_z80_poc (
         if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_ma.dec.addri {
             sig_h.forward_addr_ma = ForwardSrcMA::MW;
         }
+        if sig_ma.ctrl.mem_re && sig_ma.ctrl.rs1we && sig_ma.dec.rs1i == dec_d.rs1i {
+            stall_h.s.d = 1;
+        }
+        if sig_ma.ctrl.mem_re && sig_ma.ctrl.rs1we && sig_ma.dec.rs1i == dec_d.rs2i {
+            stall_h.s.d = 1;
+        }
         // メモリアクセスのハザード
-        if sig_mw.ctrl.mem_we && sig_e.ctrl.mem_re && sig_mw.addr == sig_e.addr {
-            sig_h.forward_mem_e = ForwardSrcE::MW;
+        if sig_wb.ctrl.mem_we && sig_mw.ctrl.mem_re && sig_wb.addr == sig_mw.addr {
+            sig_h.forward_mem_mw = ForwardSrcMW::WB;
         }
         // フラグのハザード
         if sig_mw.ctrl.flag_we && sig_mw.flag != sig_e.flag {
@@ -2792,7 +2860,8 @@ module tb_forward_mw_to_e {
     // LD  A, n / LD B, A / HALT
     // LD  (IX+0), A / LD  B, (IX+0) / HALT
     const PROG    : logic<8> [N, MAX_LEN] = '{
-        '{8'h3e, 8'h55, 8'hdd, 8'h86, 8'h00, 8'h76, 8'h00}, '{8'h3e, 8'h55, 8'h47, 8'h76, 8'h00, 8'h00, 8'h00},
+        '{8'h3e, 8'h55, 8'hdd, 8'h86, 8'h00, 8'h76, 8'h00},
+        '{8'h3e, 8'h55, 8'h47, 8'h76, 8'h00, 8'h00, 8'h00},
         '{8'hdd, 8'h77, 8'h00, 8'hdd, 8'h46, 8'h00, 8'h76}
     };
     const PROG_LEN: u32      [N]          = '{6, 4, 7};
@@ -2854,16 +2923,19 @@ module tb_forward_wb_to_e {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    const N      : u32 = 2; // パターン数
+    const N      : u32 = 3; // パターン数
     const MAX_LEN: u32 = 7; // 最大プログラム長
 
     // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
     // LD  A, n / NOP / ADD A, (IX+0) / HALT
     // LD  A, n / NOP / LD B, A / HALT
+    // LD  B, (IX+0) / DEC B / HALT
     const PROG    : logic<8> [N, MAX_LEN] = '{
-        '{8'h3e, 8'h55, 8'h00, 8'hdd, 8'h86, 8'h00, 8'h76}, '{8'h3e, 8'h55, 8'h00, 8'h47, 8'h76, 8'h00, 8'h00},
+        '{8'h3e, 8'h55, 8'h00, 8'hdd, 8'h86, 8'h00, 8'h76},
+        '{8'h3e, 8'h55, 8'h00, 8'h47, 8'h76, 8'h00, 8'h00},
+        '{8'hdd, 8'h46, 8'h00, 8'h05, 8'h76, 8'h00, 8'h00},
     };
-    const PROG_LEN: u32      [N]          = '{7, 5};
+    const PROG_LEN: u32      [N]          = '{7, 5, 5};
 
     var mem_init: logic<MEM_SIZE, 8>;
     var reg_init: logic<9, 16>      ;
@@ -2897,6 +2969,10 @@ module tb_forward_wb_to_e {
                 1: {
                     clk.next(11);
                     $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward WB::result to E::rs2");
+                }
+                2: {
+                    clk.next(11);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hdc, "Forward WB::result to E::rs1");
                 }
             }
         }
@@ -3169,6 +3245,64 @@ module tb_stall_ma {
                         dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h55,
                         "Stall MA (MA::rs1 and MR::rs1)",
                     );
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_mem_read_after_mem_write)]
+module tb_mem_read_after_mem_write {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 1; // パターン数
+    const MAX_LEN: u32 = 7; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  (IX+0), A / LD B, (IX+4) / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{
+        '{8'hdd, 8'h77, 8'h00, 8'hdd, 8'h46, 8'h04, 8'h76},
+    };
+    const PROG_LEN: u32      [N]          = '{7};
+
+    var mem_init: logic<MEM_SIZE, 8>;
+    var reg_init: logic<9, 16>      ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk     ,
+        rst          : rst     ,
+        i_load_we    : 0       ,
+        i_load_addr  : 0       ,
+        i_load_data  : 0       ,
+        i_reg_init   : reg_init,
+        i_flag_init  : 0       ,
+        i_mem_init_en: 1       ,
+        i_mem_init   : mem_init,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            case p {
+                0: {
+                    reg_init[Regs::IX]       = 16'h0020;
+                    reg_init[Regs::AF][15:8] = 8'h55;
+                    mem_init[8'h24] = 8'haa;
+                }
+            }            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(11);
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'haa, "Mem-Read After Mem-Write");
                 }
             }
         }
