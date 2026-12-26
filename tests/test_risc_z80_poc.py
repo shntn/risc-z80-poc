@@ -94,7 +94,7 @@ HALT_OPCODE = 0x76
 # PipeSignals (packed struct) のフィールド幅。宣言順(MSB 側から)に並べる。
 # cocotb からは sig_wb が1本のビット列に見えるので、ここから位置を計算して切り出す。
 # RTL の構造体を変えたらここも合わせる(総ビット数が合わなければ実行時にエラーにする)。
-CTRL_WIDTH = 14  # CtrlSignals 全体
+CTRL_WIDTH = 18  # CtrlSignals 全体
 PIPE_FIELDS = [
     ("ctrl", CTRL_WIDTH),
     # dec: DecodeInfo
@@ -102,7 +102,7 @@ PIPE_FIELDS = [
     ("rs1i", 4), ("rs1hl", 2), ("rs2i", 4), ("rs2hl", 2), ("addri", 4), ("imm", 16),
     # data
     ("addr", 16), ("mem", 16), ("flag", 8),
-    ("rs1", 16), ("rs2", 16), ("result", 16), ("pc", 16),
+    ("rs1", 16), ("rs2", 16), ("tmp", 16), ("result", 16), ("pc", 16),
 ]
 PIPE_WIDTH = sum(w for _, w in PIPE_FIELDS)
 

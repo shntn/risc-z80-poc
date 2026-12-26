@@ -40,11 +40,18 @@ pub package RiscZ80Pkg {
         DUMMY7 = 7,
     }
 
+    enum AluSrc1: logic<2> {
+        REG = 0,
+        TMP = 1,
+        DUMMY2 = 2,
+        DUMMY3 = 3,
+    }
+
     enum AluSrc2: logic<2> {
         REG = 0,
         IMM = 1,
         MEM = 2,
-        DUMMY3 = 3,
+        TMP = 3,
     }
 
     enum ForwardSrcMA: logic<2> {
@@ -93,10 +100,13 @@ pub package RiscZ80Pkg {
         mem_we  : logic  , /// メモリライト要求          (使用: MA, MW)
         addr_ctl: AddrCtl, /// メモリアドレス算出方法    (使用: MA)
         alu_ctl : AluCtl , /// ALU制御                   (使用: E)
+        alu_src1: AluSrc1, /// ALU第1オペランド選択      (使用: E)
         alu_src2: AluSrc2, /// ALU第2オペランド選択      (使用: E)
         rs1we   : logic  , /// rs1への書き込み許可       (使用: WB)
         flag_we : logic  , /// フラグの書き込み許可      (使用: WB)
         flag_re : logic  , /// フラグの読み出し許可      (使用: D)
+        tmp_we  : logic  , /// tmp レジスタ書き込み許可
+        tmp_re  : logic  , /// tmp レジスタ読み出し許可
         jump    : logic  , /// ジャンプ命令
         branch  : logic  , /// 条件ジャンプ命令
     }
@@ -130,6 +140,7 @@ pub package RiscZ80Pkg {
         flag  : logic<8> , /// フラグ        (生成: D, 使用: E, WB)
         rs1   : logic<16>, /// rs1の値       (生成: D, 使用: MR, E)
         rs2   : logic<16>, /// rs2の値       (生成: D, 使用: MR, E)
+        tmp   : logic<16>, /// tmp
         result: logic<16>, /// ALU演算結果   (生成: E, 使用: WB)
         pc    : logic<16>, /// PC
     }
@@ -144,6 +155,7 @@ pub package RiscZ80Pkg {
         forward_rs2_e  : ForwardSrcE ,
         forward_flag_e : ForwardSrcE ,
         forward_mem_e  : ForwardSrcE ,
+        forward_tmp_e  : ForwardSrcE ,
         stall          : StageVec    ,
         flush          : StageVec    ,
     }
@@ -192,7 +204,8 @@ module risc_z80_poc (
     // ====================================================
     // 信号定義
     // Decode statge (D)
-    var sig_d: PipeSignals;
+    var sig_d      : PipeSignals;
+    var hold_inst_d: logic      ;
     // Memory Addressing stage (MA)
     var sig_ma : PipeSignals    ;
     var addr_ma: logic      <16>;
@@ -213,6 +226,8 @@ module risc_z80_poc (
     var rd_wb     : logic      <16>;
     var flag_we_wb: logic          ;
     var flag_wb   : logic      <8> ;
+    var tmp_we_wb : logic          ;
+    var tmp_wb    : logic      <16>;
     // Hazard (H)
     var sig_h: HazardSignals;
 
@@ -339,21 +354,23 @@ module risc_z80_poc (
     var inst_f    : logic<8>  [4]; // output : フェッチ命令
     var inst_len_f: logic<3>     ; // output : フェッチ命令長
     var next_pc_f : logic<16>    ;
+    var avail_f : logic<5>;
 
     inst fetch: FetchStage (
         i_clk     : clk            ,
         i_rst     : rst            ,
         i_flush   : sig_h.flush.s.f,
         i_window  : window_pf      ,
-        i_avail   : avail_pf       ,
+        i_avail   : avail_f       ,
         o_inst    : inst_f         ,
         o_inst_len: inst_len_f     ,
     );
 
     // フェッチとプリフェッチを接続
     always_comb {
-        inst_len_pf = if sig_h.stall.s.f ? 0 : inst_len_f;
+        inst_len_pf = if (sig_h.stall.s.f || hold_inst_d) ? 0 : inst_len_f;
     }
+    assign avail_f = if hold_inst_d ? 0 : avail_pf;
 
     // PC
     assign next_pc_f = addr_pf + inst_len_pf;
@@ -361,6 +378,7 @@ module risc_z80_poc (
     // ====================================================
     // Fetch -> Decode
     var next_sig_d: PipeSignals;
+    var stall_d: logic;
 
     always_comb {
         next_sig_d                  = 0;
@@ -377,11 +395,13 @@ module risc_z80_poc (
     ) (
         i_clk  : clk            ,
         i_rst  : rst            ,
-        i_stall: sig_h.stall.s.d,
+        i_stall: stall_d,
         i_flush: sig_h.flush.s.d,
         i_d    : next_sig_d     ,
         o_q    : sig_d          ,
     );
+
+    assign stall_d = sig_h.stall.s.d | hold_inst_d;
 
     // ====================================================
     // Decode stage (D)
@@ -391,13 +411,17 @@ module risc_z80_poc (
     var rs2_d : logic      <16>;
     var addr_d: logic      <16>;
     var flag_d: logic      <8> ;
+    var tmp_d: logic <16>;
 
     inst decode: DecodeStage (
-        i_hazard  : sig_h              ,
-        i_inst    : sig_d.dec.instr    ,
-        i_inst_len: sig_d.dec.instr_len,
-        o_ctrl    : ctrl_d             ,
-        o_dec     : dec_d              ,
+        i_clk      : clk                ,
+        i_rst      : rst                ,
+        i_hazard   : sig_h              ,
+        i_inst     : sig_d.dec.instr    ,
+        i_inst_len : sig_d.dec.instr_len,
+        o_ctrl     : ctrl_d             ,
+        o_dec      : dec_d              ,
+        o_hold_inst: hold_inst_d        ,
     );
 
     // read register-file
@@ -429,6 +453,17 @@ module risc_z80_poc (
         o_flag: flag_d        ,
     );
 
+    // temp reg.
+    var tmp_reg_d: logic<16>;
+    always_ff {
+        if_reset {
+            tmp_reg_d = 0;
+        } else if tmp_we_wb {
+            tmp_reg_d = tmp_wb;
+        }
+    }
+    assign tmp_d = if ctrl_d.tmp_re ? tmp_reg_d : 0;
+
     // ====================================================
     // Decode -> Memory Addressing
     var next_sig_ma: PipeSignals;
@@ -442,6 +477,7 @@ module risc_z80_poc (
         next_sig_ma.rs2  = rs2_d;
         next_sig_ma.addr = addr_d;
         next_sig_ma.flag = flag_d;
+        next_sig_ma.tmp  = tmp_d;
     }
 
     inst pr_ma: PipeReg #(
@@ -666,6 +702,11 @@ module risc_z80_poc (
         flag_wb    = sig_wb.flag;
     }
 
+    always_comb {
+        tmp_we_wb = sig_wb.ctrl.tmp_we;
+        tmp_wb    = sig_wb.result;
+    }
+
     // ====================================================
     // Hazard (H)
     var stall_h: StageVec; // Hazard ユニットが立てる(原因となるステージだけ)
@@ -722,6 +763,13 @@ module risc_z80_poc (
         // フラグのハザード
         if sig_mw.ctrl.flag_we && sig_mw.flag != sig_e.flag {
             sig_h.forward_flag_e = ForwardSrcE::MW;
+        }
+        // tmpのハザード
+        if sig_ma.ctrl.tmp_we && ctrl_d.tmp_re {
+            stall_h.s.d = 1;
+        }
+        if sig_wb.ctrl.tmp_we && sig_e.ctrl.tmp_re {
+            sig_h.forward_tmp_e = ForwardSrcE::WB;
         }
         // 制御ハザード
         if sig_e.ctrl.branch && cond_e {
@@ -820,15 +868,29 @@ pub module FetchStage (
 ///
 /// フェッチ済み命令をデコードし、レジスタ番号・即値・ALU制御信号を生成する。
 pub module DecodeStage (
-    i_hazard  : input  HazardSignals    ,
-    i_inst    : input  logic        <32>, /// デコード対象の命令
-    i_inst_len: input  logic        <3> , /// 命令長(0: 命令なし)
-    o_ctrl    : output CtrlSignals      , /// 制御信号
-    o_dec     : output DecodeInfo       , /// デコード情報
+    i_clk      : input  clock            ,
+    i_rst      : input  reset            ,
+    i_hazard   : input  HazardSignals    ,
+    i_inst     : input  logic        <32>, /// デコード対象の命令
+    i_inst_len : input  logic        <3> , /// 命令長(0: 命令なし)
+    o_ctrl     : output CtrlSignals      , /// 制御信号
+    o_dec      : output DecodeInfo       , /// デコード情報
+    o_hold_inst: output logic            , /// フェッチデータの保持欲求
 ) {
     import RiscZ80Pkg::*;
 
-    var instr: logic<8> [4];
+    var instr  : logic<8> [4];
+    var uop_2nd: logic       ;
+
+    always_ff {
+        if_reset {
+            uop_2nd = 0;
+        } else if i_hazard.flush.s.d {
+            uop_2nd = 0;
+        } else if !i_hazard.stall.s.d {
+            uop_2nd = o_hold_inst;
+        }
+    }
 
     always_comb {
         instr[0] = i_inst[31:24];
@@ -842,6 +904,7 @@ pub module DecodeStage (
         o_dec           = 0;
         o_dec.instr     = i_inst;
         o_dec.instr_len = i_inst_len;
+        o_hold_inst     = 0;
         #[cond_type(unique0)]
         switch {
             // DEC B
@@ -955,16 +1018,26 @@ pub module DecodeStage (
             }
             // ADD A, (IX+d)
             instr[0] == 8'hdd && instr[1] == 8'h86 && i_inst_len == 3: {
-                o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
-                o_ctrl.mem_re   = 1;
-                o_ctrl.addr_ctl = AddrCtl::ADD_ADDR_IMM;
-                o_ctrl.alu_ctl  = AluCtl::ADD;
-                o_ctrl.alu_src2 = AluSrc2::MEM;
-                o_ctrl.rs1we    = 1;
-                o_dec.rs1i      = Regs::AF;
-                o_dec.rs1hl     = RegHiLo::HI;
-                o_dec.addri     = Regs::IX;
-                o_dec.imm       = {instr[2][7] repeat 8, instr[2]};
+                if !uop_2nd {
+                    o_hold_inst     = 1;
+                    o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
+                    o_ctrl.mem_re   = 1;
+                    o_ctrl.addr_ctl = AddrCtl::ADD_ADDR_IMM;
+                    o_ctrl.tmp_we    = 1;
+                    o_ctrl.alu_ctl  = AluCtl::SELECT2;
+                    o_ctrl.alu_src2 = AluSrc2::MEM;
+                    o_dec.addri     = Regs::IX;
+                    o_dec.imm       = {instr[2][7] repeat 8, instr[2]};
+                } else {
+                    o_hold_inst     = 0;
+                    o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
+                    o_ctrl.tmp_re   = 1;
+                    o_ctrl.alu_ctl  = AluCtl::ADD;
+                    o_ctrl.alu_src2 = AluSrc2::TMP;
+                    o_ctrl.rs1we    = 1;
+                    o_dec.rs1i      = Regs::AF;
+                    o_dec.rs1hl     = RegHiLo::HI;
+                }
             }
         }
     }
@@ -988,20 +1061,23 @@ pub module ExecuteStage (
     var hazard_rs2  : logic<16>;
     var hazard_flag : logic<8> ;
     var hazard_mem  : logic<16>;
+    var hazard_tmp  : logic<16>;
+    var rs1_narrowed: logic<16>;
     var rs2_narrowed: logic<16>;
     var alu_op1     : logic<16>;
     var alu_op2     : logic<16>;
     var alu_out     : logic<16>;
     var flag        : logic<8> ;
     var cond        : logic    ;
+    var mem_tmp_we  : logic;
 
     always_comb {
+        rs1_narrowed = narrow_by_hilo(hazard_rs1, i_sig.dec.rs1hl);
         rs2_narrowed = narrow_by_hilo(hazard_rs2, i_sig.dec.rs2hl);
-        alu_op1      = narrow_by_hilo(hazard_rs1, i_sig.dec.rs1hl);
     }
 
     // オペランド選択
-    inst mux_hazard_op1: mux4 #(
+    inst mux_hazard_rs1: mux4 #(
         T: logic<16>,
     ) (
         i_sel: i_hazard.forward_rs1_e,
@@ -1012,7 +1088,7 @@ pub module ExecuteStage (
         o_y  : hazard_rs1            ,
     );
 
-    inst mux_hazard_reg_op2: mux4 #(
+    inst mux_hazard_rs2: mux4 #(
         T: logic<16>,
     ) (
         i_sel: i_hazard.forward_rs2_e,
@@ -1023,7 +1099,7 @@ pub module ExecuteStage (
         o_y  : hazard_rs2            ,
     );
 
-    inst mux_hazard_mem_op2: mux4 #(
+    inst mux_hazard_mem: mux4 #(
         T: logic<16>,
     ) (
         i_sel: i_hazard.forward_mem_e,
@@ -1045,6 +1121,28 @@ pub module ExecuteStage (
         o_y  : hazard_flag            ,
     );
 
+    inst mux_hazard_tmp: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: i_hazard.forward_tmp_e,
+        i_d0 : i_sig.tmp,
+        i_d1 : 0,
+        i_d2 : i_sig_wb.result,
+        i_d3 : 0,
+        o_y  : hazard_tmp,
+    );
+
+    inst mux_op1: mux4 #(
+        T: logic<16>,
+    ) (
+        i_sel: i_sig.ctrl.alu_src1,
+        i_d0 : rs1_narrowed       ,
+        i_d1 : i_sig.tmp          ,
+        i_d2 : 0                  ,
+        i_d3 : 0                  ,
+        o_y  : alu_op1            ,
+    );
+
     inst mux_op2: mux4 #(
         T: logic<16>,
     ) (
@@ -1052,7 +1150,7 @@ pub module ExecuteStage (
         i_d0 : rs2_narrowed       ,
         i_d1 : i_sig.dec.imm      ,
         i_d2 : hazard_mem         ,
-        i_d3 : 0                  ,
+        i_d3 : hazard_tmp          ,
         o_y  : alu_op2            ,
     );
 
@@ -1076,7 +1174,8 @@ pub module ExecuteStage (
         }
     }
 
-    assign o_result = merge_by_hilo(alu_out, hazard_rs1, i_sig.dec.rs1hl, i_sig.ctrl.mem_we);
+    assign mem_tmp_we = i_sig.ctrl.mem_we | i_sig.ctrl.tmp_we;
+    assign o_result = merge_by_hilo(alu_out, hazard_rs1, i_sig.dec.rs1hl, mem_tmp_we);
     assign o_flag   = flag;
     assign o_cond   = cond;
 }
@@ -1109,9 +1208,9 @@ module mux4 #(
 ///
 /// ステージ間で受け渡すデータ(型 T)を1クロック遅延させる。
 pub module PipeReg #(
-    param T   : type = logic, /// 保持するデータの型
-    param INIT: T    = 0    , /// リセット値(全フィールド0 = NOP)
-    param BYPASS: logic = 0,
+    param T     : type  = logic, /// 保持するデータの型
+    param INIT  : T     = 0    , /// リセット値(全フィールド0 = NOP)
+    param BYPASS: logic = 0    ,
 ) (
     i_clk  : input  clock, /// クロック
     i_rst  : input  reset, /// リセット
@@ -1120,7 +1219,7 @@ pub module PipeReg #(
     i_d    : input  T    , /// 前段からの入力
     o_q    : output T    , /// 次段への出力
 ) {
-    if BYPASS: bypass {
+    if BYPASS :bypass {
         assign o_q = i_d;
     } else {
         always_ff {
@@ -1627,7 +1726,7 @@ module fibonacci_tb {
         rst.assert();
 
         clk.next(
-            50,
+            55,
         );
         /*
         $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h02);
@@ -2653,23 +2752,23 @@ module tb_dd_86_d {
 
             case p {
                 0: {
-                    clk.next(10);
+                    clk.next(11);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h66, "ADD  A, (IX-32)");
                 }
                 1: {
-                    clk.next(10);
+                    clk.next(11);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h77, "ADD  A, (IX-1)");
                 }
                 2: {
-                    clk.next(10);
+                    clk.next(11);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h88, "ADD  A, (IX+0)");
                 }
                 3: {
-                    clk.next(10);
+                    clk.next(11);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h99, "ADD  A, (IX+1)");
                 }
                 4: {
-                    clk.next(10);
+                    clk.next(11);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'hAA, "ADD  A, (IX+31)");
                 }
             }
@@ -2731,7 +2830,7 @@ module tb_forward_mw_to_e {
 
             case p {
                 0: {
-                    clk.next(10);
+                    clk.next(12);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward MW::result to E::rs1");
                 }
                 1: {
@@ -2792,7 +2891,7 @@ module tb_forward_wb_to_e {
 
             case p {
                 0: {
-                    clk.next(11);
+                    clk.next(13);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward WB::result to E::rs1");
                 }
                 1: {
@@ -2850,7 +2949,7 @@ module tb_forward_wb_to_mr {
 
             case p {
                 0: {
-                    clk.next(12);
+                    clk.next(14);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward WB::result to MR::rs1");
                 }
                 1: {
@@ -2915,7 +3014,7 @@ module tb_forward_wb_to_ma {
 
             case p {
                 0: {
-                    clk.next(13);
+                    clk.next(15);
                     $assert(dut.regfile.regs[Regs::AF][15:8] == 8'h93, "Forward WB::result to MA::rs1");
                 }
                 1: {
