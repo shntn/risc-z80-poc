@@ -56,12 +56,12 @@ pub package RiscZ80Pkg {
 
     enum ForwardSrcE: logic<2> {
         D = 0,
-        MW = 1,
+        M = 1,
         WB = 2,
         DUMMY = 3,
     }
 
-    enum ForwardSrcMW: logic<2> {
+    enum ForwardSrcM: logic<2> {
         D = 0,
         WB = 1,
         DUMMY2 = 2,
@@ -72,7 +72,7 @@ pub package RiscZ80Pkg {
         f : logic, //
         d : logic,
         e : logic,
-        mw: logic,
+        m: logic,
         wb: logic, // bit0
     }
 
@@ -87,9 +87,9 @@ pub package RiscZ80Pkg {
     /// ハードウェアの動作を切り替える信号(演算選択・マルチプレクサ選択・書き込み有効など)。
     /// Decode ステージで生成し、以降のステージでは読み出しのみ。
     struct CtrlSignals {
-        mem_re  : logic  , /// メモリリード要求          (使用: MA, MR)
-        mem_we  : logic  , /// メモリライト要求          (使用: MA, MW)
-        addr_ctl: AddrCtl, /// メモリアドレス算出方法    (使用: MA)
+        mem_re  : logic  , /// メモリリード要求          (使用: E, M)
+        mem_we  : logic  , /// メモリライト要求          (使用: E)
+        addr_ctl: AddrCtl, /// メモリアドレス算出方法    (使用: E)
         alu_ctl : AluCtl , /// ALU制御                   (使用: E)
         alu_src1: AluSrc1, /// ALU第1オペランド選択      (使用: E)
         alu_src2: AluSrc2, /// ALU第2オペランド選択      (使用: E)
@@ -126,13 +126,12 @@ pub package RiscZ80Pkg {
         ctrl: CtrlSignals, /// 制御信号      (生成: D)
         dec : DecodeInfo , /// デコード情報  (生成: D)
         // data: 後段のステージで書き換えられることがある値
-        addr  : logic<16>, /// メモリアドレス(生成: MA, 使用: MR, MW)
-        mem   : logic<16>, /// メモリの値    (生成: MR, 使用: E)
+        addr  : logic<16>, /// メモリアドレス(生成: D, E 使用: M)
         flag  : logic<8> , /// フラグ        (生成: D, 使用: E, WB)
-        rs1   : logic<16>, /// rs1の値       (生成: D, 使用: MR, E)
-        rs2   : logic<16>, /// rs2の値       (生成: D, 使用: MR, E)
+        rs1   : logic<16>, /// rs1の値       (生成: D, 使用: E, M)
+        rs2   : logic<16>, /// rs2の値       (生成: D, 使用: E)
         tmp   : logic<16>, /// tmp
-        result: logic<16>, /// ALU演算結果   (生成: E, 使用: WB)
+        result: logic<16>, /// ALU演算結果   (生成: E, 使用: M, WB)
         pc    : logic<16>, /// PC
     }
 
@@ -141,9 +140,8 @@ pub package RiscZ80Pkg {
         forward_rs1_e  : ForwardSrcE ,
         forward_rs2_e  : ForwardSrcE ,
         forward_flag_e : ForwardSrcE ,
-        forward_mem_e  : ForwardSrcE ,
         forward_tmp_e  : ForwardSrcE ,
-        forward_rs1_mw : ForwardSrcMW,
+        forward_rs1_m : ForwardSrcM,
         stall          : StageVec    ,
         flush          : StageVec    ,
     }
@@ -199,8 +197,8 @@ module risc_z80_poc (
     var pc_e : logic      <16>;
     var addr_e: logic <16>;
     var data_e: logic <8>;
-    // Memory Write stage (MW)
-    var sig_mw : PipeSignals    ;
+    // Memory stage (M)
+    var sig_m : PipeSignals    ;
     // Write Back stage (WB)
     var sig_wb    : PipeSignals    ;
     var rd_we_wb  : logic          ;
@@ -227,7 +225,7 @@ module risc_z80_poc (
     var b_wd_mem  : logic<8>  [4]; // input
     var b_rd_mem  : logic<8>  [4]; // output
 
-    // データアクセス(Memory Read / Memory Write ステージから接続する)
+    // データアクセス(Memory ステージから接続する)
     var req_re_mem  : logic     [4]; // output: バンク毎のリード要求
     var req_we_mem  : logic     [4]; // output: バンク毎の書き込み有効
     var req_addr_mem: logic<14> [4]; // output: バンク毎のアドレス
@@ -486,7 +484,7 @@ module risc_z80_poc (
     ) (
         i_sel: sig_h.forward_addr_e,
         i_d0 : sig_e.addr          ,
-        i_d1 : sig_mw.result        ,
+        i_d1 : sig_m.result        ,
         i_d2 : sig_wb.result        ,
         i_d3 : 0                    ,
         o_y  : hazard_addr_e       ,
@@ -494,7 +492,7 @@ module risc_z80_poc (
 
     inst execute: ExecuteStage (
         i_sig   : sig_e       ,
-        i_sig_mw: sig_mw      ,
+        i_sig_m: sig_m      ,
         i_sig_wb: sig_wb      ,
         i_hazard: sig_h       ,
         o_result: alu_result_e,
@@ -519,70 +517,70 @@ module risc_z80_poc (
     }
 
     // ====================================================
-    // Execute -> Memory Write
-    var next_sig_mw: PipeSignals;
+    // Execute -> Memory
+    var next_sig_m: PipeSignals;
 
     always_comb {
-        next_sig_mw        = sig_e;
-        next_sig_mw.result = alu_result_e;
-        next_sig_mw.flag   = flag_e;
-        next_sig_mw.addr   = addr_e;
+        next_sig_m        = sig_e;
+        next_sig_m.result = alu_result_e;
+        next_sig_m.flag   = flag_e;
+        next_sig_m.addr   = addr_e;
     }
 
-    inst pr_mw: PipeReg #(
+    inst pr_m: PipeReg #(
         T: PipeSignals,
     ) (
         i_clk  : clk             ,
         i_rst  : rst             ,
-        i_stall: sig_h.stall.s.mw,
-        i_flush: sig_h.flush.s.mw,
-        i_d    : next_sig_mw     ,
-        o_q    : sig_mw          ,
+        i_stall: sig_h.stall.s.m,
+        i_flush: sig_h.flush.s.m,
+        i_d    : next_sig_m     ,
+        o_q    : sig_m          ,
     );
 
     // ====================================================
-    // Memory Write stage (MW)
-    var result_mw: logic <16>;
-    var hazard_rs1_mw: logic <16>;
-    var data_mw: logic      <8> ;
+    // Memory stage (M)
+    var result_m: logic <16>;
+    var hazard_rs1_m: logic <16>;
+    var data_m: logic      <8> ;
 
     // ハザード: rs1
-    inst mux_hazard_rs1_mw: mux4 #(
+    inst mux_hazard_rs1_m: mux4 #(
         T: logic<16>,
     ) (
-        i_sel: sig_h.forward_rs1_mw,
-        i_d0 : sig_mw.rs1          ,
+        i_sel: sig_h.forward_rs1_m,
+        i_d0 : sig_m.rs1          ,
         i_d1 : sig_wb.result       ,
         i_d2 : 0                   ,
         i_d3 : 0                   ,
-        o_y  : hazard_rs1_mw       ,
+        o_y  : hazard_rs1_m       ,
     );
 
     always_comb {
-        data_mw = 0;
-        if sig_mw.ctrl.mem_re {
-            data_mw[7:0] = resp_rd_mem[sig_mw.addr[1:0]];
+        data_m = 0;
+        if sig_m.ctrl.mem_re {
+            data_m[7:0] = resp_rd_mem[sig_m.addr[1:0]];
         }
     }
 
     always_comb {
-        result_mw = sig_mw.result;
-        if sig_mw.ctrl.mem_re {
-            if sig_mw.ctrl.rs1we {
-                result_mw = merge_by_hilo(data_mw, hazard_rs1_mw, sig_mw.dec.rs1hl, 0);
-            } else if sig_mw.ctrl.tmp_we {
-                result_mw = data_mw;
+        result_m = sig_m.result;
+        if sig_m.ctrl.mem_re {
+            if sig_m.ctrl.rs1we {
+                result_m = merge_by_hilo(data_m, hazard_rs1_m, sig_m.dec.rs1hl, 0);
+            } else if sig_m.ctrl.tmp_we {
+                result_m = data_m;
             }
         }
     }
 
     // ====================================================
-    // Memory Write -> Write Back
+    // Memory -> Write Back
     var next_sig_wb: PipeSignals;
 
     always_comb {
-        next_sig_wb = sig_mw;
-        next_sig_wb.result = result_mw;
+        next_sig_wb = sig_m;
+        next_sig_wb.result = result_m;
     }
 
     inst pr_wb: PipeReg #(
@@ -632,24 +630,24 @@ module risc_z80_poc (
         if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.rs1i {
             sig_h.forward_rs1_e = ForwardSrcE::WB;
         }
-        // 未使用のハザード処理 : WB::rs1 to MW::rs1
-        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_mw.dec.rs1i {
-            sig_h.forward_rs1_mw = ForwardSrcMW::WB;
+        // 未使用のハザード処理 : WB::rs1 to M::rs1
+        if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_m.dec.rs1i {
+            sig_h.forward_rs1_m = ForwardSrcM::WB;
         }
         if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.rs2i {
             sig_h.forward_rs2_e = ForwardSrcE::WB;
         }
-        if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_e.dec.rs1i {
-            sig_h.forward_rs1_e = ForwardSrcE::MW;
+        if sig_m.ctrl.rs1we && sig_m.dec.rs1i == sig_e.dec.rs1i {
+            sig_h.forward_rs1_e = ForwardSrcE::M;
         }
-        if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_e.dec.rs2i {
-            sig_h.forward_rs2_e = ForwardSrcE::MW;
+        if sig_m.ctrl.rs1we && sig_m.dec.rs1i == sig_e.dec.rs2i {
+            sig_h.forward_rs2_e = ForwardSrcE::M;
         }
         if sig_wb.ctrl.rs1we && sig_wb.dec.rs1i == sig_e.dec.addri {
             sig_h.forward_addr_e = ForwardSrcE::WB;
         }
-        if sig_mw.ctrl.rs1we && sig_mw.dec.rs1i == sig_e.dec.addri {
-            sig_h.forward_addr_e = ForwardSrcE::MW;
+        if sig_m.ctrl.rs1we && sig_m.dec.rs1i == sig_e.dec.addri {
+            sig_h.forward_addr_e = ForwardSrcE::M;
         }
         if sig_e.ctrl.mem_re && sig_e.ctrl.rs1we && sig_e.dec.rs1i == dec_d.rs1i {
             stall_h.s.d = 1;
@@ -659,8 +657,8 @@ module risc_z80_poc (
             stall_h.s.d = 1;
         }
         // フラグのハザード
-        if sig_mw.ctrl.flag_we && sig_mw.flag != sig_e.flag {
-            sig_h.forward_flag_e = ForwardSrcE::MW;
+        if sig_m.ctrl.flag_we && sig_m.flag != sig_e.flag {
+            sig_h.forward_flag_e = ForwardSrcE::M;
         }
         // tmpのハザード
         if sig_e.ctrl.tmp_we && ctrl_d.tmp_re {
@@ -942,7 +940,7 @@ pub module DecodeStage (
 /// ALUの第2オペランドを選択し、ALU演算を行う。
 pub module ExecuteStage (
     i_sig   : input  PipeSignals      ,
-    i_sig_mw: input  PipeSignals      ,
+    i_sig_m: input  PipeSignals      ,
     i_sig_wb: input  PipeSignals      ,
     i_hazard: input  HazardSignals    ,
     o_result: output logic        <16>, /// ALU演算結果
@@ -954,7 +952,6 @@ pub module ExecuteStage (
     var hazard_rs1  : logic<16>;
     var hazard_rs2  : logic<16>;
     var hazard_flag : logic<8> ;
-    var hazard_mem  : logic<16>;
     var hazard_tmp  : logic<16>;
     var rs1_narrowed: logic<16>;
     var rs2_narrowed: logic<16>;
@@ -976,7 +973,7 @@ pub module ExecuteStage (
     ) (
         i_sel: i_hazard.forward_rs1_e,
         i_d0 : i_sig.rs1             ,
-        i_d1 : i_sig_mw.result       ,
+        i_d1 : i_sig_m.result       ,
         i_d2 : i_sig_wb.result       ,
         i_d3 : 0                     ,
         o_y  : hazard_rs1            ,
@@ -987,21 +984,10 @@ pub module ExecuteStage (
     ) (
         i_sel: i_hazard.forward_rs2_e,
         i_d0 : i_sig.rs2             ,
-        i_d1 : i_sig_mw.result       ,
+        i_d1 : i_sig_m.result       ,
         i_d2 : i_sig_wb.result       ,
         i_d3 : 0                     ,
         o_y  : hazard_rs2            ,
-    );
-
-    inst mux_hazard_mem: mux4 #(
-        T: logic<16>,
-    ) (
-        i_sel: i_hazard.forward_mem_e,
-        i_d0 : i_sig.mem             ,
-        i_d1 : i_sig_mw.result       ,
-        i_d2 : 0                     ,
-        i_d3 : 0                     ,
-        o_y  : hazard_mem            ,
     );
 
     inst mux_hazard_flag: mux4 #(
@@ -1009,7 +995,7 @@ pub module ExecuteStage (
     ) (
         i_sel: i_hazard.forward_flag_e,
         i_d0 : i_sig.flag             ,
-        i_d1 : i_sig_mw.flag          ,
+        i_d1 : i_sig_m.flag          ,
         i_d2 : i_sig_wb.flag          ,
         i_d3 : 0                      ,
         o_y  : hazard_flag            ,
@@ -1043,7 +1029,7 @@ pub module ExecuteStage (
         i_sel: i_sig.ctrl.alu_src2,
         i_d0 : rs2_narrowed       ,
         i_d1 : i_sig.dec.imm      ,
-        i_d2 : hazard_mem         ,
+        i_d2 : 0          ,
         i_d3 : hazard_tmp          ,
         o_y  : alu_op2            ,
     );
@@ -2671,8 +2657,8 @@ module tb_dd_86_d {
     }
 }
 
-#[test(tb_forward_mw_to_e)]
-module tb_forward_mw_to_e {
+#[test(tb_forward_m_to_e)]
+module tb_forward_m_to_e {
     import RiscZ80Pkg::*;
 
     inst clk: $tb::clock_gen;
@@ -2728,25 +2714,25 @@ module tb_forward_mw_to_e {
             case p {
                 0: {
                     clk.next(10);
-                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h54, "Forward MW::result to E::rs1");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h54, "Forward M::result to E::rs1");
                 }
                 1: {
                     clk.next(10);
-                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward MW::result to E::rs2");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'h55, "Forward M::result to E::rs2");
                 }
                 2: {
                     clk.next(10);
-                    $assert(dut.sig_wb.pc == 16'h0006, "Forward MW::flag to E::flag");
+                    $assert(dut.sig_wb.pc == 16'h0006, "Forward M::flag to E::flag");
                 }
                 3: {
                     clk.next(13);
-                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hdd, "Forward MW::addr to E::rs2)");
+                    $assert(dut.regfile.regs[Regs::BC][15:8] == 8'hdd, "Forward M::addr to E::rs2)");
                 }
                 4: {
                     clk.next(13);
                     $assert(
                         dut.g_mem_bank[TBEnv::mem_bank(7'h20)].mem_bank.mem[TBEnv::mem_word(7'h20)] == 8'h55,
-                        "Forward MW::result to E::rs1",
+                        "Forward M::result to E::rs1",
                     );
                 }
             }
