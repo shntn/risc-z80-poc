@@ -101,7 +101,7 @@ PIPE_FIELDS = [
     ("instr", 32), ("instr_len", 3),
     ("rs1i", 4), ("rs1hl", 2), ("rs2i", 4), ("rs2hl", 2), ("addri", 4), ("imm", 16),
     # data
-    ("addr", 16), ("mem", 16), ("flag", 8),
+    ("addr", 16), ("flag", 8),
     ("rs1", 16), ("rs2", 16), ("tmp", 16), ("result", 16), ("pc", 16),
 ]
 PIPE_WIDTH = sum(w for _, w in PIPE_FIELDS)
