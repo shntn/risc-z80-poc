@@ -1,0 +1,81 @@
+/// 合成用のトップ(fMAX の測定用)
+///
+/// - テスト用の初期化ポート(i_reg_init / i_flag_init / i_mem_init_en / i_mem_init)は定数 0 につなぐ
+/// - 入出力をすべてフリップフロップで受け、ピンの遅延がクリティカルパスに入らないようにする
+/// - WB の書き込みを 8 ビットにたたんで出力し、回路が合成で削除されないようにする
+/// - プログラムのロードアドレスは、メモリの大きさ(MEM_SIZE バイト)に必要なビット数だけピンに出す
+module synth_top (
+    clk        : input  clock                                  ,
+    rst        : input  reset                                  ,
+    i_load_we  : input  logic                                  , /// プログラムロード: 書き込み有効
+    i_load_addr: input  logic<$clog2(RiscZ80Pkg::MEM_SIZE)>    , /// プログラムロード: バイトアドレス
+    i_load_data: input  logic<8>                               , /// プログラムロード: 書き込みデータ
+    o_obs      : output logic<8>                               , /// WB の書き込みをたたんだ値
+) {
+    import RiscZ80Pkg::*;
+
+    const LOAD_AW: u32 = $clog2(MEM_SIZE);
+
+    // ----------------------------------------------------
+    // 入力をフリップフロップで受ける
+    var load_we_q  : logic         ;
+    var load_addr_q: logic<LOAD_AW>;
+    var load_data_q: logic<8>      ;
+
+    always_ff {
+        if_reset {
+            load_we_q   = 0;
+            load_addr_q = 0;
+            load_data_q = 0;
+        } else {
+            load_we_q   = i_load_we;
+            load_addr_q = i_load_addr;
+            load_data_q = i_load_data;
+        }
+    }
+
+    // ロードアドレスを 16 ビットに広げる
+    var load_addr16: logic<16>;
+
+    always_comb {
+        load_addr16                = 0;
+        load_addr16[LOAD_AW - 1:0] = load_addr_q;
+    }
+
+    // ----------------------------------------------------
+    // CPU 本体
+    var wb_we  : logic    ;
+    var wb_rdi : Regs     ;
+    var wb_data: logic<16>;
+
+    inst cpu: risc_z80_poc (
+        clk                                 ,
+        rst                                 ,
+        i_load_we    : load_we_q            ,
+        i_load_addr  : load_addr16          ,
+        i_load_data  : load_data_q          ,
+        i_reg_init   : 0                    ,
+        i_flag_init  : 0                    ,
+        i_mem_init_en: 0                    ,
+        i_mem_init   : 0                    ,
+        o_wb_we      : wb_we                ,
+        o_wb_rdi     : wb_rdi               ,
+        o_wb_data    : wb_data              ,
+    );
+
+    // ----------------------------------------------------
+    // 出力: WB の書き込みを 8 ビットにたたみ、フリップフロップで受ける
+    var obs: logic<8>;
+
+    always_comb {
+        obs = wb_data[15:8] ^ wb_data[7:0] ^ {wb_we, 3'b0, wb_rdi as 4};
+    }
+
+    always_ff {
+        if_reset {
+            o_obs = 0;
+        } else {
+            o_obs = obs;
+        }
+    }
+}

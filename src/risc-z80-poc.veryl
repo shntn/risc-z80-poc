@@ -184,6 +184,9 @@ module risc_z80_poc (
     i_flag_init  : input logic<8>                      , /// フラグのリセット値
     i_mem_init_en: input logic                         , /// 1: リセット中にメモリへ i_mem_init をコピーする(ロードポートは無効)
     i_mem_init   : input logic<RiscZ80Pkg::MEM_SIZE, 8>, /// メモリの初期値(添字はバイトアドレス)
+    o_wb_we      : output logic                        , /// WB: レジスタ書き込み有効(合成時に回路が削除されないよう外に出す)
+    o_wb_rdi     : output RiscZ80Pkg::Regs             , /// WB: 書き込みレジスタ番号
+    o_wb_data    : output logic<16>                    , /// WB: 書き込みデータ
 ) {
     import RiscZ80Pkg::*;
 
@@ -613,6 +616,11 @@ module risc_z80_poc (
         tmp_we_wb = sig_wb.ctrl.tmp_we;
         tmp_wb    = sig_wb.result;
     }
+
+    // WB の書き込みを外に出す
+    assign o_wb_we   = rd_we_wb;
+    assign o_wb_rdi  = rdi_wb;
+    assign o_wb_data = rd_wb;
 
     // ====================================================
     // Hazard (H)
@@ -1119,7 +1127,12 @@ pub module PipeReg #(
 /// - ポートA: 読み出し専用(命令フェッチ用)
 /// - ポートB: 読み書き(データアクセス・プログラムロード用)
 ///
-/// ポートBで読み出しと書き込みを同時に要求すると、書き込み前の値を読み出す(read-before-write)。
+/// ポートBで読み出しと書き込みを同時に要求すると、書き込みだけを行い、読み出しデータは変えない(normal モード)。
+/// 現在の設計では、ポートBの読み出しと書き込みは同時に起きない。
+/// Gowin GW2AR のデュアルポート BSRAM は read-before-write モードに対応しない。
+/// GowinSynthesis に normal モードとして推定させるには、ポートBの読み書きを
+/// 共通のイネーブル(ce_b)で「書き込み: ce_b && we」「読み出し: ce_b && !we」と書く必要がある
+/// (GowinSynthesis ユーザーガイド SUG550 の RAM 推定の例 1 と同じ形)。
 /// 両ポートから同じアドレスに同時アクセスした場合、ポートAは書き込み前の値を読み出す。
 /// 書き込みはリセットの影響を受けない(リセット中にプログラムをロードできる)。
 /// ただし i_init_en = 1 のときは、リセット中に i_init を全ワードへコピーする
@@ -1141,8 +1154,11 @@ pub module SimBSRAM #(
     i_b_data: input  logic<8> , /// ポートB: 書き込みデータ
     o_b_data: output logic<8> , /// ポートB: 読み出しデータ
 ) {
-    const AW : u32              = $clog2(DEPTH);
-    var   mem: logic<8> [DEPTH];
+    const AW  : u32              = $clog2(DEPTH);
+    var   mem : logic<8> [DEPTH];
+    var   ce_b: logic           ; // ポートB のイネーブル(読み書き共通)
+
+    assign ce_b = i_b_re || i_b_we;
 
     // ポートB 書き込み / 初期値のコピー
     // 初期値を入力ポートから与えるため、if_reset(定数のみ可)ではなく
@@ -1152,7 +1168,7 @@ pub module SimBSRAM #(
             for i in 0..DEPTH {
                 mem[i] = i_init[i];
             }
-        } else if i_b_we {
+        } else if ce_b && i_b_we {
             mem[i_b_addr[AW - 1:0]] = i_b_data;
         }
     }
@@ -1170,7 +1186,7 @@ pub module SimBSRAM #(
     always_ff {
         if_reset {
             o_b_data = 0;
-        } else if i_b_re {
+        } else if ce_b && !i_b_we {
             o_b_data = mem[i_b_addr[AW - 1:0]];
         }
     }
