@@ -665,10 +665,10 @@ module risc_z80_poc (
             stall_h.s.d = 1;
         }
         // フラグのハザード
-        if sig_wb.ctrl.flag_we && sig_e.ctrl.flag_re && sig_wb.flag != sig_e.flag {
+        if sig_wb.ctrl.flag_we && sig_e.ctrl.flag_re {
             sig_h.forward_flag_e = ForwardSrcE::WB;
         }
-        if sig_m.ctrl.flag_we && sig_e.ctrl.flag_re && sig_m.flag != sig_e.flag {
+        if sig_m.ctrl.flag_we && sig_e.ctrl.flag_re {
             sig_h.forward_flag_e = ForwardSrcE::M;
         }
         // tmpのハザード
@@ -2990,6 +2990,62 @@ module tb_forward_wb_to_d {
                 0: {
                     clk.next(15);
                     $assert(dut.sig_wb.pc == 16'h0008, "Forward WB::flag to D::flag");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_flag_bug)]
+module tb_forward_flag_bug {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 1; // パターン数
+    const MAX_LEN: u32 = 9; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  B, n / DEC  B / DEC  B / JR NZ, PC+1 / HALT / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{'{8'h06, 8'h01, 8'h05, 8'h05, 8'h20, 8'h01, 8'h76, 8'h76, 8'h00},};
+    const PROG_LEN: u32      [N]          = '{8};
+
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(14);
+                    $assert(dut.sig_wb.pc == 16'h0008, "Forward WB::flag to E::flag (DEC B -> DEC B -> JR NZ)");
                 }
             }
         }
