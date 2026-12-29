@@ -5,12 +5,12 @@
 /// - WB の書き込みを 8 ビットにたたんで出力し、回路が合成で削除されないようにする
 /// - プログラムのロードアドレスは、メモリの大きさ(MEM_SIZE バイト)に必要なビット数だけピンに出す
 module synth_top (
-    clk        : input  clock                                  ,
-    rst        : input  reset                                  ,
-    i_load_we  : input  logic                                  , /// プログラムロード: 書き込み有効
-    i_load_addr: input  logic<$clog2(RiscZ80Pkg::MEM_SIZE)>    , /// プログラムロード: バイトアドレス
-    i_load_data: input  logic<8>                               , /// プログラムロード: 書き込みデータ
-    o_obs      : output logic<8>                               , /// WB の書き込みをたたんだ値
+    clk        : input  clock                              ,
+    rst        : input  reset                              ,
+    i_load_we  : input  logic                              , /// プログラムロード: 書き込み有効
+    i_load_addr: input  logic<$clog2(RiscZ80Pkg::MEM_SIZE)>, /// プログラムロード: バイトアドレス
+    i_load_data: input  logic<8>                           , /// プログラムロード: 書き込みデータ
+    o_obs      : output logic<8>                           , /// WB の書き込みをたたんだ値
 ) {
     import RiscZ80Pkg::*;
 
@@ -49,18 +49,18 @@ module synth_top (
     var wb_data: logic<16>;
 
     inst cpu: risc_z80_poc (
-        clk                                 ,
-        rst                                 ,
-        i_load_we    : load_we_q            ,
-        i_load_addr  : load_addr16          ,
-        i_load_data  : load_data_q          ,
-        i_reg_init   : 0                    ,
-        i_flag_init  : 0                    ,
-        i_mem_init_en: 0                    ,
-        i_mem_init   : 0                    ,
-        o_wb_we      : wb_we                ,
-        o_wb_rdi     : wb_rdi               ,
-        o_wb_data    : wb_data              ,
+        clk                       ,
+        rst                       ,
+        i_load_we    : load_we_q  ,
+        i_load_addr  : load_addr16,
+        i_load_data  : load_data_q,
+        i_reg_init   : 0          ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 0          ,
+        i_mem_init   : 0          ,
+        o_wb_we      : wb_we      ,
+        o_wb_rdi     : wb_rdi     ,
+        o_wb_data    : wb_data    ,
     );
 
     // ----------------------------------------------------
