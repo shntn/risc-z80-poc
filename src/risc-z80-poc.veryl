@@ -72,7 +72,7 @@ pub package RiscZ80Pkg {
         f : logic, //
         d : logic,
         e : logic,
-        m: logic,
+        m : logic,
         wb: logic, // bit0
     }
 
@@ -137,13 +137,13 @@ pub package RiscZ80Pkg {
 
     struct HazardSignals {
         forward_addr_e: ForwardSrcE,
-        forward_rs1_e  : ForwardSrcE ,
-        forward_rs2_e  : ForwardSrcE ,
-        forward_flag_e : ForwardSrcE ,
-        forward_tmp_e  : ForwardSrcE ,
+        forward_rs1_e : ForwardSrcE,
+        forward_rs2_e : ForwardSrcE,
+        forward_flag_e: ForwardSrcE,
+        forward_tmp_e : ForwardSrcE,
         forward_rs1_m : ForwardSrcM,
-        stall          : StageVec    ,
-        flush          : StageVec    ,
+        stall         : StageVec   ,
+        flush         : StageVec   ,
     }
 
     // ----------------------------------------------------
@@ -175,18 +175,18 @@ pub package RiscZ80Pkg {
 }
 
 module risc_z80_poc (
-    clk          : input clock                         ,
-    rst          : input reset                         ,
-    i_load_we    : input logic                         , /// プログラムロード: 書き込み有効
-    i_load_addr  : input logic<16>                     , /// プログラムロード: バイトアドレス
-    i_load_data  : input logic<8>                      , /// プログラムロード: 書き込みデータ
-    i_reg_init   : input logic<9, 16>                  , /// レジスタのリセット値(添字は Regs)
-    i_flag_init  : input logic<8>                      , /// フラグのリセット値
-    i_mem_init_en: input logic                         , /// 1: リセット中にメモリへ i_mem_init をコピーする(ロードポートは無効)
-    i_mem_init   : input logic<RiscZ80Pkg::MEM_SIZE, 8>, /// メモリの初期値(添字はバイトアドレス)
-    o_wb_we      : output logic                        , /// WB: レジスタ書き込み有効(合成時に回路が削除されないよう外に出す)
-    o_wb_rdi     : output RiscZ80Pkg::Regs             , /// WB: 書き込みレジスタ番号
-    o_wb_data    : output logic<16>                    , /// WB: 書き込みデータ
+    clk          : input  clock                                    ,
+    rst          : input  reset                                    ,
+    i_load_we    : input  logic                                    , /// プログラムロード: 書き込み有効
+    i_load_addr  : input  logic           <16>                     , /// プログラムロード: バイトアドレス
+    i_load_data  : input  logic           <8>                      , /// プログラムロード: 書き込みデータ
+    i_reg_init   : input  logic           <9, 16>                  , /// レジスタのリセット値(添字は Regs)
+    i_flag_init  : input  logic           <8>                      , /// フラグのリセット値
+    i_mem_init_en: input  logic                                    , /// 1: リセット中にメモリへ i_mem_init をコピーする(ロードポートは無効)
+    i_mem_init   : input  logic           <RiscZ80Pkg::MEM_SIZE, 8>, /// メモリの初期値(添字はバイトアドレス)
+    o_wb_we      : output logic                                    , /// WB: レジスタ書き込み有効(合成時に回路が削除されないよう外に出す)
+    o_wb_rdi     : output RiscZ80Pkg::Regs                         , /// WB: 書き込みレジスタ番号
+    o_wb_data    : output logic           <16>                     , /// WB: 書き込みデータ
 ) {
     import RiscZ80Pkg::*;
 
@@ -196,12 +196,12 @@ module risc_z80_poc (
     var sig_d      : PipeSignals;
     var hold_inst_d: logic      ;
     // Execute stage (E)
-    var sig_e: PipeSignals    ;
-    var pc_e : logic      <16>;
-    var addr_e: logic <16>;
-    var data_e: logic <8>;
+    var sig_e : PipeSignals    ;
+    var pc_e  : logic      <16>;
+    var addr_e: logic      <16>;
+    var data_e: logic      <8> ;
     // Memory stage (M)
-    var sig_m : PipeSignals    ;
+    var sig_m: PipeSignals;
     // Write Back stage (WB)
     var sig_wb    : PipeSignals    ;
     var rd_we_wb  : logic          ;
@@ -338,14 +338,14 @@ module risc_z80_poc (
     var inst_f    : logic<8>  [4]; // output : フェッチ命令
     var inst_len_f: logic<3>     ; // output : フェッチ命令長
     var next_pc_f : logic<16>    ;
-    var avail_f : logic<5>;
+    var avail_f   : logic<5>     ;
 
     inst fetch: FetchStage (
         i_clk     : clk            ,
         i_rst     : rst            ,
         i_flush   : sig_h.flush.s.f,
         i_window  : window_pf      ,
-        i_avail   : avail_f       ,
+        i_avail   : avail_f        ,
         o_inst    : inst_f         ,
         o_inst_len: inst_len_f     ,
     );
@@ -362,7 +362,7 @@ module risc_z80_poc (
     // ====================================================
     // Fetch -> Decode
     var next_sig_d: PipeSignals;
-    var stall_d: logic;
+    var stall_d   : logic      ;
 
     always_comb {
         next_sig_d                  = 0;
@@ -379,7 +379,7 @@ module risc_z80_poc (
     ) (
         i_clk  : clk            ,
         i_rst  : rst            ,
-        i_stall: stall_d,
+        i_stall: stall_d        ,
         i_flush: sig_h.flush.s.d,
         i_d    : next_sig_d     ,
         o_q    : sig_d          ,
@@ -395,7 +395,7 @@ module risc_z80_poc (
     var rs2_d : logic      <16>;
     var addr_d: logic      <16>;
     var flag_d: logic      <8> ;
-    var tmp_d: logic <16>;
+    var tmp_d : logic      <16>;
 
     inst decode: DecodeStage (
         i_clk      : clk                ,
@@ -467,8 +467,8 @@ module risc_z80_poc (
     inst pr_e: PipeReg #(
         T: PipeSignals,
     ) (
-        i_clk  : clk             ,
-        i_rst  : rst             ,
+        i_clk  : clk            ,
+        i_rst  : rst            ,
         i_stall: sig_h.stall.s.e,
         i_flush: sig_h.flush.s.e,
         i_d    : next_sig_e     ,
@@ -477,9 +477,9 @@ module risc_z80_poc (
 
     // ====================================================
     // Execute stage (E)
-    var alu_result_e: logic<16>;
-    var flag_e      : logic<8> ;
-    var cond_e      : logic    ;
+    var alu_result_e : logic<16>;
+    var flag_e       : logic<8> ;
+    var cond_e       : logic    ;
     var hazard_addr_e: logic<16>;
 
     inst mux_hazard_addr_e: mux4 #(
@@ -488,14 +488,14 @@ module risc_z80_poc (
         i_sel: sig_h.forward_addr_e,
         i_d0 : sig_e.addr          ,
         i_d1 : sig_m.result        ,
-        i_d2 : sig_wb.result        ,
-        i_d3 : 0                    ,
+        i_d2 : sig_wb.result       ,
+        i_d3 : 0                   ,
         o_y  : hazard_addr_e       ,
     );
 
     inst execute: ExecuteStage (
         i_sig   : sig_e       ,
-        i_sig_m: sig_m      ,
+        i_sig_m : sig_m       ,
         i_sig_wb: sig_wb      ,
         i_hazard: sig_h       ,
         o_result: alu_result_e,
@@ -510,7 +510,7 @@ module risc_z80_poc (
         data_e = 0;
         if sig_e.ctrl.mem_re || sig_e.ctrl.mem_we {
             case sig_e.ctrl.addr_ctl {
-                AddrCtl::ADDR: addr_e = hazard_addr_e;
+                AddrCtl::ADDR        : addr_e = hazard_addr_e;
                 AddrCtl::ADD_ADDR_IMM: addr_e = hazard_addr_e + sig_e.dec.imm;
             }
             if sig_e.ctrl.mem_we {
@@ -533,8 +533,8 @@ module risc_z80_poc (
     inst pr_m: PipeReg #(
         T: PipeSignals,
     ) (
-        i_clk  : clk             ,
-        i_rst  : rst             ,
+        i_clk  : clk            ,
+        i_rst  : rst            ,
         i_stall: sig_h.stall.s.m,
         i_flush: sig_h.flush.s.m,
         i_d    : next_sig_m     ,
@@ -543,9 +543,9 @@ module risc_z80_poc (
 
     // ====================================================
     // Memory stage (M)
-    var result_m: logic <16>;
-    var hazard_rs1_m: logic <16>;
-    var data_m: logic      <8> ;
+    var result_m    : logic<16>;
+    var hazard_rs1_m: logic<16>;
+    var data_m      : logic<8> ;
 
     // ハザード: rs1
     inst mux_hazard_rs1_m: mux4 #(
@@ -553,9 +553,9 @@ module risc_z80_poc (
     ) (
         i_sel: sig_h.forward_rs1_m,
         i_d0 : sig_m.rs1          ,
-        i_d1 : sig_wb.result       ,
-        i_d2 : 0                   ,
-        i_d3 : 0                   ,
+        i_d1 : sig_wb.result      ,
+        i_d2 : 0                  ,
+        i_d3 : 0                  ,
         o_y  : hazard_rs1_m       ,
     );
 
@@ -582,7 +582,7 @@ module risc_z80_poc (
     var next_sig_wb: PipeSignals;
 
     always_comb {
-        next_sig_wb = sig_m;
+        next_sig_wb        = sig_m;
         next_sig_wb.result = result_m;
     }
 
@@ -665,7 +665,10 @@ module risc_z80_poc (
             stall_h.s.d = 1;
         }
         // フラグのハザード
-        if sig_m.ctrl.flag_we && sig_m.flag != sig_e.flag {
+        if sig_wb.ctrl.flag_we && sig_e.ctrl.flag_re && sig_wb.flag != sig_e.flag {
+            sig_h.forward_flag_e = ForwardSrcE::WB;
+        }
+        if sig_m.ctrl.flag_we && sig_e.ctrl.flag_re && sig_m.flag != sig_e.flag {
             sig_h.forward_flag_e = ForwardSrcE::M;
         }
         // tmpのハザード
@@ -825,6 +828,7 @@ pub module DecodeStage (
             instr[0] == 8'h20 && i_inst_len == 2: {
                 o_dec.instr    = {instr[0], instr[1], 8'd0, 8'd0};
                 o_ctrl.alu_ctl = AluCtl::COND_NZ;
+                o_ctrl.flag_re = 1;
                 o_ctrl.branch  = 1;
                 o_dec.imm      = {instr[1][7] repeat 8, instr[1]};
             }
@@ -925,7 +929,7 @@ pub module DecodeStage (
                     o_dec.instr     = {instr[0], instr[1], instr[2], 8'd0};
                     o_ctrl.mem_re   = 1;
                     o_ctrl.addr_ctl = AddrCtl::ADD_ADDR_IMM;
-                    o_ctrl.tmp_we    = 1;
+                    o_ctrl.tmp_we   = 1;
                     o_dec.addri     = Regs::IX;
                     o_dec.imm       = {instr[2][7] repeat 8, instr[2]};
                 } else {
@@ -948,7 +952,7 @@ pub module DecodeStage (
 /// ALUの第2オペランドを選択し、ALU演算を行う。
 pub module ExecuteStage (
     i_sig   : input  PipeSignals      ,
-    i_sig_m: input  PipeSignals      ,
+    i_sig_m : input  PipeSignals      ,
     i_sig_wb: input  PipeSignals      ,
     i_hazard: input  HazardSignals    ,
     o_result: output logic        <16>, /// ALU演算結果
@@ -968,7 +972,7 @@ pub module ExecuteStage (
     var alu_out     : logic<16>;
     var flag        : logic<8> ;
     var cond        : logic    ;
-    var mem_tmp_we  : logic;
+    var mem_tmp_we  : logic    ;
 
     always_comb {
         rs1_narrowed = narrow_by_hilo(hazard_rs1, i_sig.dec.rs1hl);
@@ -981,7 +985,7 @@ pub module ExecuteStage (
     ) (
         i_sel: i_hazard.forward_rs1_e,
         i_d0 : i_sig.rs1             ,
-        i_d1 : i_sig_m.result       ,
+        i_d1 : i_sig_m.result        ,
         i_d2 : i_sig_wb.result       ,
         i_d3 : 0                     ,
         o_y  : hazard_rs1            ,
@@ -992,7 +996,7 @@ pub module ExecuteStage (
     ) (
         i_sel: i_hazard.forward_rs2_e,
         i_d0 : i_sig.rs2             ,
-        i_d1 : i_sig_m.result       ,
+        i_d1 : i_sig_m.result        ,
         i_d2 : i_sig_wb.result       ,
         i_d3 : 0                     ,
         o_y  : hazard_rs2            ,
@@ -1003,7 +1007,7 @@ pub module ExecuteStage (
     ) (
         i_sel: i_hazard.forward_flag_e,
         i_d0 : i_sig.flag             ,
-        i_d1 : i_sig_m.flag          ,
+        i_d1 : i_sig_m.flag           ,
         i_d2 : i_sig_wb.flag          ,
         i_d3 : 0                      ,
         o_y  : hazard_flag            ,
@@ -1013,11 +1017,11 @@ pub module ExecuteStage (
         T: logic<16>,
     ) (
         i_sel: i_hazard.forward_tmp_e,
-        i_d0 : i_sig.tmp,
-        i_d1 : 0,
-        i_d2 : i_sig_wb.result,
-        i_d3 : 0,
-        o_y  : hazard_tmp,
+        i_d0 : i_sig.tmp             ,
+        i_d1 : 0                     ,
+        i_d2 : i_sig_wb.result       ,
+        i_d3 : 0                     ,
+        o_y  : hazard_tmp            ,
     );
 
     inst mux_op1: mux4 #(
@@ -1037,8 +1041,8 @@ pub module ExecuteStage (
         i_sel: i_sig.ctrl.alu_src2,
         i_d0 : rs2_narrowed       ,
         i_d1 : i_sig.dec.imm      ,
-        i_d2 : 0          ,
-        i_d3 : hazard_tmp          ,
+        i_d2 : 0                  ,
+        i_d3 : hazard_tmp         ,
         o_y  : alu_op2            ,
     );
 
@@ -1063,9 +1067,9 @@ pub module ExecuteStage (
     }
 
     assign mem_tmp_we = i_sig.ctrl.mem_we | i_sig.ctrl.tmp_we;
-    assign o_result = merge_by_hilo(alu_out, hazard_rs1, i_sig.dec.rs1hl, mem_tmp_we);
-    assign o_flag   = flag;
-    assign o_cond   = cond;
+    assign o_result   = merge_by_hilo(alu_out, hazard_rs1, i_sig.dec.rs1hl, mem_tmp_we);
+    assign o_flag     = flag;
+    assign o_cond     = cond;
 }
 
 // ==================================================================
@@ -1397,7 +1401,7 @@ pub module Flag (
         }
     }
 
-    assign o_flag = if i_re ? flags : 0;
+    assign o_flag = if i_we ? i_flag : if i_re ? flags : 0;
 }
 
 // ==================================================================
@@ -1598,19 +1602,25 @@ module fibonacci_tb {
         8'h76, // HALT
     };
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -1669,19 +1679,25 @@ module tb_00 {
     const PROG    : logic<8> [MAX_LEN] = '{8'h00, 8'h76}; // NOP / HALT
     const PROG_LEN: u32                = 2;
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -1730,19 +1746,25 @@ module tb_05 {
     const PROG    : logic<8> [MAX_LEN] = '{8'h05, 8'h76};
     const PROG_LEN: u32                = 2;
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -1822,19 +1844,25 @@ module tb_06_n {
     };
     const PROG_LEN: u32      [N]          = '{3, 3, 3};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -1882,24 +1910,30 @@ module tb_20_e {
     const MAX_LEN: u32 = 7; // 最大プログラム長
 
     // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
-    // INC IX / HALT
+    // JR NZ, $+2 / HALT / HALT / JR NZ, $-3 / HALT
     const PROG    : logic<8> [MAX_LEN] = '{8'h20, 8'h02, 8'h76, 8'h76, 8'h20, 8'hfd, 8'h76};
     const PROG_LEN: u32                = 7;
 
-    var mem_init : logic<MEM_SIZE, 8>;
-    var reg_init : logic<9, 16>      ;
-    var flag_init: logic<8>          ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var flag_init  : logic<8>          ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk      ,
-        rst          : rst      ,
-        i_load_we    : 0        ,
-        i_load_addr  : 0        ,
-        i_load_data  : 0        ,
-        i_reg_init   : reg_init ,
-        i_flag_init  : flag_init,
-        i_mem_init_en: 1        ,
-        i_mem_init   : mem_init ,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : flag_init  ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -1913,7 +1947,7 @@ module tb_20_e {
             }
             case p {
                 0: {
-                    flag_init = 8'h40;
+                    flag_init = 8'h00;
                 }
             }
             rst.assert();
@@ -1947,19 +1981,25 @@ module tb_3e_n {
     };
     const PROG_LEN: u32      [N]          = '{3, 3, 3};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2010,19 +2050,25 @@ module tb_47 {
     const PROG    : logic<8> [MAX_LEN] = '{8'h47, 8'h76}; // LD B,A / HALT
     const PROG_LEN: u32                = 2;
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2082,19 +2128,25 @@ module tb_5f {
     const PROG    : logic<8> [MAX_LEN] = '{8'h5f, 8'h76}; // LD  E,A / HALT
     const PROG_LEN: u32                = 2;
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2154,19 +2206,25 @@ module tb_7b {
     const PROG    : logic<8> [MAX_LEN] = '{8'h7b, 8'h76}; // LD  A, E / HALT
     const PROG_LEN: u32                = 2;
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2230,19 +2288,25 @@ module tb_dd_21_n {
     };
     const PROG_LEN: u32      [N]          = '{5, 5, 5};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2294,19 +2358,25 @@ module tb_dd_23 {
     const PROG    : logic<8> [MAX_LEN] = '{8'hdd, 8'h23, 8'h76};
     const PROG_LEN: u32                = 3;
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2383,19 +2453,25 @@ module tb_dd_46_d {
     };
     const PROG_LEN: u32      [N]          = '{4, 4, 4, 4, 4};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2485,19 +2561,25 @@ module tb_dd_77_d {
     };
     const PROG_LEN: u32      [N]          = '{4, 4, 4, 4, 4};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2594,19 +2676,25 @@ module tb_dd_86_d {
     };
     const PROG_LEN: u32      [N]          = '{4, 4, 4, 4, 4};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2698,19 +2786,25 @@ module tb_forward_m_to_e {
     };
     const PROG_LEN: u32      [N]          = '{4, 4, 7, 8, 8};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2764,7 +2858,7 @@ module tb_forward_wb_to_e {
     inst clk: $tb::clock_gen;
     inst rst: $tb::reset_gen ( clk );
 
-    const N      : u32 = 4; // パターン数
+    const N      : u32 = 5; // パターン数
     const MAX_LEN: u32 = 9; // 最大プログラム長
 
     // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
@@ -2772,27 +2866,35 @@ module tb_forward_wb_to_e {
     // LD  A, n / NOP / LD B, A / HALT
     // LD  B, (IX+0) / DEC B / HALT
     // LD  IX, nn / NOP / LD (IX+0), A / HALT
+    // LD  B, n / DEC  B / NOP / JR NZ, PC+1 / HALT / HALT
     const PROG    : logic<8> [N, MAX_LEN] = '{
         '{8'h06, 8'h55, 8'h00, 8'h05, 8'h76, 8'h00, 8'h00, 8'h00, 8'h00},
         '{8'h3e, 8'h55, 8'h00, 8'h47, 8'h76, 8'h00, 8'h00, 8'h00, 8'h00},
         '{8'hdd, 8'h46, 8'h00, 8'h05, 8'h76, 8'h00, 8'h00, 8'h00, 8'h00},
         '{8'hdd, 8'h21, 8'h20, 8'h00, 8'h00, 8'hdd, 8'h77, 8'h00, 8'h76},
+        '{8'h06, 8'h01, 8'h05, 8'h00, 8'h20, 8'h01, 8'h76, 8'h76, 8'h00},
     };
-    const PROG_LEN: u32      [N]          = '{7, 5, 5, 9};
+    const PROG_LEN: u32      [N]          = '{7, 5, 5, 9, 8};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2829,6 +2931,66 @@ module tb_forward_wb_to_e {
                         "Forward WB::result to E::addr(rs1)",
                     );
                 }
+                4: {
+                    clk.next(14);
+                    $assert(dut.sig_wb.pc == 16'h0007, "Forward WB::flag to E::flag");
+                }
+            }
+        }
+        $finish();
+    }
+}
+
+#[test(tb_forward_wb_to_d)]
+module tb_forward_wb_to_d {
+    import RiscZ80Pkg::*;
+
+    inst clk: $tb::clock_gen;
+    inst rst: $tb::reset_gen ( clk );
+
+    const N      : u32 = 1; // パターン数
+    const MAX_LEN: u32 = 9; // 最大プログラム長
+
+    // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
+    // LD  B, n / DEC  B / NOP * 2 / JR NZ, PC+1 / HALT / HALT
+    const PROG    : logic<8> [N, MAX_LEN] = '{'{8'h06, 8'h01, 8'h05, 8'h00, 8'h00, 8'h20, 8'h01, 8'h76, 8'h76},};
+    const PROG_LEN: u32      [N]          = '{9};
+
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
+
+    inst dut: risc_z80_poc (
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
+    );
+
+    initial {
+        for p in 0..N {
+            mem_init = 0;
+            reg_init = 0;
+            for i in 0..PROG_LEN[p] {
+                mem_init[i] = PROG[p][i];
+            }
+            rst.assert();
+
+            case p {
+                0: {
+                    clk.next(15);
+                    $assert(dut.sig_wb.pc == 16'h0008, "Forward WB::flag to D::flag");
+                }
             }
         }
         $finish();
@@ -2847,24 +3009,28 @@ module tb_mem_read_after_mem_write {
 
     // パターンごとのプログラム(MAX_LEN に満たない分は 0 で埋める)
     // LD  (IX+0), A / LD B, (IX+4) / HALT
-    const PROG    : logic<8> [N, MAX_LEN] = '{
-        '{8'hdd, 8'h77, 8'h00, 8'hdd, 8'h46, 8'h04, 8'h76},
-    };
+    const PROG    : logic<8> [N, MAX_LEN] = '{'{8'hdd, 8'h77, 8'h00, 8'hdd, 8'h46, 8'h04, 8'h76},};
     const PROG_LEN: u32      [N]          = '{7};
 
-    var mem_init: logic<MEM_SIZE, 8>;
-    var reg_init: logic<9, 16>      ;
+    var mem_init   : logic<MEM_SIZE, 8>;
+    var reg_init   : logic<9, 16>      ;
+    var reg_rd_we  : logic             ;
+    var reg_rdi    : Regs              ;
+    var reg_rd_data: logic<16>         ;
 
     inst dut: risc_z80_poc (
-        clk          : clk     ,
-        rst          : rst     ,
-        i_load_we    : 0       ,
-        i_load_addr  : 0       ,
-        i_load_data  : 0       ,
-        i_reg_init   : reg_init,
-        i_flag_init  : 0       ,
-        i_mem_init_en: 1       ,
-        i_mem_init   : mem_init,
+        clk          : clk        ,
+        rst          : rst        ,
+        i_load_we    : 0          ,
+        i_load_addr  : 0          ,
+        i_load_data  : 0          ,
+        i_reg_init   : reg_init   ,
+        i_flag_init  : 0          ,
+        i_mem_init_en: 1          ,
+        i_mem_init   : mem_init   ,
+        o_wb_we      : reg_rd_we  ,
+        o_wb_rdi     : reg_rdi    ,
+        o_wb_data    : reg_rd_data,
     );
 
     initial {
@@ -2878,9 +3044,10 @@ module tb_mem_read_after_mem_write {
                 0: {
                     reg_init[Regs::IX]       = 16'h0020;
                     reg_init[Regs::AF][15:8] = 8'h55;
-                    mem_init[8'h24] = 8'haa;
+                    mem_init[8'h24]          = 8'haa;
                 }
-            }            rst.assert();
+            }
+            rst.assert();
 
             case p {
                 0: {
